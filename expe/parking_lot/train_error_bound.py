@@ -1,190 +1,84 @@
-import sys
+"""Fit the bound of the car's perception error, as in Table II, and test it on states that were not used for the fit.
+
+    python train_error_bound.py                                 # all columns of Table II, in seconds
+    python train_error_bound.py --samples 250 --solver mosek    # the mixed-integer program of the paper; or gurobi, scipy
+    python train_error_bound.py --images rendered               # on the images of this computer, see expe/rendering
+    python train_error_bound.py --degree 2 4 --coverage 0.95 0.99 --bias-max 0.02   # every combination of the settings
+
+Writes checkpoints/error_bound_<degree>_<coverage>_<bias max>_<samples>.npz, and with --plot a figure of each bound.
+verify_perception.py tests one of them on new images.
+"""
+
+import argparse
+from itertools import product
 from pathlib import Path
 
-# Prefer the Drake build under /opt (compiled with Gurobi support).
-for drake_site in (
-    Path("/opt/drake-build/install/lib/python3.10/site-packages"),
-    Path("/opt/drake/lib/python3.10/site-packages"),
-):
-    if drake_site.exists() and str(drake_site) not in sys.path:
-        sys.path.insert(0, str(drake_site))
-        break
-
-from pydrake.solvers import IpoptSolver, SnoptSolver, GurobiSolver, MosekSolver, \
-    MathematicalProgram, SolverOptions, CommonSolverOption
-from pydrake.math import eq, le, ge, matmul
-from pydrake.all import Variables
-import pydrake.symbolic as sym
-import pydrake
 import numpy as np
-import scipy.io as sio
-from scipy.linalg import block_diag
-import os
-import matplotlib.pyplot as plt
-from matplotlib import patches
-import time
-from omegaconf import DictConfig, OmegaConf
-from perception_utils.losses import *
-from perception_utils.networks import *
-from perception_utils.datasets import *
-from perception_utils.utils import *
-from perception_utils.train import train_network
-import os
+import torch
 
-base_path = os.path.dirname(__file__)
+from vision_sls.dyn.unicycle_of_perception import Unicycle_OF
+from vision_sls.experiments.components import LOCAL_NETWORKS
+from vision_sls.experiments.scenarios import PARKING_OFFSET
+from vision_sls.perception import dino
+from vision_sls.perception.fit_bound import SOLVERS, PolynomialBound, fit_bound
 
-if sys.platform == 'linux':
-    os.environ["GRB_LICENSE_FILE"] = "/home/nexus/gurobi.lic"
-    os.environ["MOSEKLM_LICENSE_FILE"] = "/home/nexus/mosek/mosek.lic"
-else:
-    os.environ["GRB_LICENSE_FILE"] = "/Users/glenchou/gurobi.lic"
-    os.environ["MOSEKLM_LICENSE_FILE"] = "/Users/glenchou/mosek/mosek.lic"
-
-def visualize_fit(load_path):
-    load_path_orig = load_path
-    load_path = os.path.join(base_path, load_path)
-    loaded = np.load(os.path.join(base_path, load_path),
-                     allow_pickle=True)
-    loaded_data = np.load(os.path.join(base_path, "../../data/checkpoints/unicycle/unicycle_observability_bound_ppoly_data.npz"),
-                     allow_pickle=True)
-    theta_val, theta_bias_val, degree = loaded['theta_poly'][:, None], loaded['theta_bias'][0], loaded['degree']
-    data_x, mons_val = loaded_data['data_x'], loaded_data['mons_val']
-
-    prog = MathematicalProgram()
-    x = sym.MakeVectorContinuousVariable(2, "x")
-    V = prog.NewFreePolynomial(Variables(x), degree)
-    mons = list(V.monomial_to_coefficient_map().keys())
-    mons_val = []
-    for i in range(len(mons)):
-        mons_val.append(mons[i].Evaluate(x, data_x.T))
-    mons_val = np.array(mons_val)
-
-    fit_vals = (theta_val[:, None].T @ mons_val).clip(min=theta_bias_val)
-    # import matplotlib as mpl
-    # mpl.use('Qt5Agg')  # or can use 'TkAgg', whatever you have/prefer
+HERE = Path(__file__).resolve().parent
+FEATURES = HERE / "data/unicycle_10000_512small_03width_background4_075w_3pi4_op097_dino_1536_states_large_val.pt"
+RENDERED = HERE.parent / "rendering/data"
 
 
-    plt.figure(), plt.scatter(data_x[:, 0], data_x[:, 1], c=fit_vals), plt.colorbar()
-    plt.title('theta_bias = ' + str(theta_bias_val) + ', degree = ' + str(degree))
-    plt.xlabel(load_path_orig)
-    plt.savefig(load_path + '.png')
-    sio.savemat(load_path + '.mat', {'theta_val': theta_val, 'theta_bias_val': theta_bias_val, 'degree': degree,
-                                     'fit_vals': fit_vals, 'data_x': data_x, 'mons_val': mons_val})
-    # plt.show()
-    
-def main():
-    params = OmegaConf.load("data/learn_model_error_observability.yaml")
-    save_path = os.path.join(base_path, "checkpoints/error_bound_")
-    # load data
-    if torch.has_cuda and params.device == 'cuda':
-        device = torch.device('cuda')
+def samples(images: str) -> tuple[np.ndarray, np.ndarray]:
+    """States [n, 4] in the coordinates of the network, and the largest error of its measurements at each, [n]."""
+    if images == "original":
+        poses, features = torch.load(FEATURES, map_location="cpu")
+        states, checkpoint = np.column_stack([poses.numpy(), np.zeros(len(poses))]), HERE / dino.PARKING_LOT
     else:
-        device = torch.device('cpu')
-    # load dataset
-    data = CustomDataset(os.path.join(base_path, params.dataset.load_filename),
-                         None,#os.path.join(base_path, params.dataset.load_dino_filename),
-                         device, params.model.z_dim)
-    data.data_x = torch.hstack([data.data_x, torch.randn(data.data_x.shape[0], 1)]).float().to(device)
-    # data.data_x = data.data_x.float().to(device)
-    # print(data.data_x.shape)
-    data.data_z = data.data_z.to(device)
-    # Load prediction model
-    model = SupervisedDinoObservabilityLargeUnicycle(params.model).to(device)
-    checkpoint = torch.load(os.path.join(base_path, params.train.load_ckpt), map_location=device)
-    model.load_state_dict(checkpoint)
-    # Evaluate errors
-    C_norm = model.C / model.C.norm(dim=1, keepdim=True)
-    # print(C_norm)
+        held_out = np.load(RENDERED / "parking-lot_held_out.npz")
+        states, features = held_out["states"] + PARKING_OFFSET, torch.from_numpy(held_out["features"])
+        checkpoint = LOCAL_NETWORKS / "parking_lot.pt"
+    with torch.no_grad():
+        measured = dino.parking_lot_head(HERE, "cpu", checkpoint)(features.float()).numpy()
+    return states, np.abs(measured - states @ np.asarray(Unicycle_OF().C).T).max(axis=1)
 
-    # error = torch.norm(model(data.data_z) - (C_norm @ data.data_x.T).T, dim=1).to(device)[:, None]
-    error = torch.abs(model(data.data_z) - (C_norm @ data.data_x.T).T).max(dim=1)[0].to(device)[:, None]
-    data_err = CustomDatasetDinoErr(os.path.join(base_path, params.dataset.load_filename), error, device, params.model.z_dim)
-    data_err.data_x = data_err.data_x.to(device).float()[:, :params.model.x_dim_error]
-    data_err.data_err = data_err.data_err.detach().to(device).float().reshape(data_err.data_err.shape[0], 1)
-    data_error = dcn(error)
-    data_x = dcn(data_err.data_x)
-    
-    sample_num = 250 #2500
-    inds_keep = np.random.choice(np.arange(data_x.shape[0]), sample_num, replace=False)
-    data_error = data_error[inds_keep]
-    data_x = data_x[inds_keep]
-    # form optimization problem
-    # define variables
-    # degree = 2
-    # THRESH_KEEP = 0.975
-    # THETA_BIAS_MAX = 0.04
-    # degrees = [2, 4, 6, 8]
-    # THRESH_KEEPS = [0.95, 0.975, 0.99, 0.995]
-    # THETA_BIAS_MAXS = [0.005, 0.01, 0.02, 0.04]
-    # degrees = [4, 6]
-    # THRESH_KEEPS = [0.9, 0.95, 0.97, 0.99]
-    # THETA_BIAS_MAXS = [0.02, 0.05]
-    degrees = [3]
-    THRESH_KEEPS = [0.97]
-    THETA_BIAS_MAXS = [0.04]
-    nx = 2
-    for degree in degrees:
-        for THRESH_KEEP in THRESH_KEEPS:
-            for THETA_BIAS_MAX in THETA_BIAS_MAXS:
-                prog = MathematicalProgram()
-                M = 1.001*data_error.max()
-                relax_poly = True
-                x = sym.MakeVectorContinuousVariable(nx, "x")
-                V = prog.NewFreePolynomial(Variables(x), degree)
-                mons = list(V.monomial_to_coefficient_map().keys())
-                theta = prog.NewContinuousVariables(len(mons), "theta")
-                theta_bias = prog.NewContinuousVariables(1, "theta_bias")
-                z_var = prog.NewBinaryVariables(len(data_error), "z_var")
-                q_var = prog.NewBinaryVariables(len(data_error), "q_var")
 
-                mons_val = []
-                for i in range(len(mons)):
-                    mons_val.append(mons[i].Evaluate(x, data_x.T))
-                mons_val = np.array(mons_val)
-                lamb = len(data_error) * 5.
-                objective = matmul(theta[:,None].T, mons_val).sum() + lamb * theta_bias[0]
-                if relax_poly:
-                    prog.AddConstraint(ge(theta[:, None].T @ mons_val, data_error.T - M * z_var - M * q_var))
-                else:
-                    prog.AddConstraint(ge(theta[:, None].T @ mons_val, data_error.T - M * z_var))
-                prog.AddConstraint(ge(theta_bias * np.ones((1, len(data_error))), data_error.T - M * (1. - z_var) - M * q_var))
-                # prog.AddConstraint(le(q_var, z_var))
-                if relax_poly:
-                    prog.AddConstraint(q_var.sum() == (1. - THRESH_KEEP) * z_var.sum())
-                else:
-                    prog.AddConstraint(q_var.sum() <= (1. - THRESH_KEEP) * z_var.sum())
-                prog.AddConstraint(theta_bias[0] >= 0)
-                prog.AddConstraint(theta_bias[0] <= THETA_BIAS_MAX)
-                prog.AddConstraint(ge(theta, -0.5))
-                prog.AddConstraint(le(theta, 0.5))
-                prog.AddCost(objective)
-                solver = GurobiSolver()
-                options = SolverOptions()
-                options.SetOption(CommonSolverOption.kPrintToConsole, 1)
-                options.SetOption(GurobiSolver.id(), 'TimeLimit', 180)
-                prog.SetSolverOptions(options)
-                result = solver.Solve(prog)
-                theta_val = result.GetSolution(theta)
-                theta_bias_val = result.GetSolution(theta_bias)
-                z_val = result.GetSolution(z_var)
-                q_val = result.GetSolution(q_var)
+def draw(bound: PolynomialBound, x: np.ndarray, path: Path) -> None:
+    from matplotlib import pyplot as plt
 
-                theta_val, theta_bias_val, degree, nx, z_val, q_val, M = \
-                    theta_val.astype('float64'), theta_bias_val.astype('float64'), degree, nx, z_val.astype('float64'), \
-                        q_val.astype('float64'), M
-                save_path_curr = save_path + str(degree) + '_' + str(THRESH_KEEP) + '_' + str(THETA_BIAS_MAX) + '_' + str(sample_num) +  '.npz'
-                np.savez(save_path_curr, theta_poly=theta_val, theta_bias=theta_bias_val, degree=degree, nx=nx, z_val=z_val, q_val=q_val,
-                         M=M)
-                # fit_vals = np.maximum(theta_val @ mons_val, theta_bias_val[0])
-                # fit_diff = data_error.reshape(-1) - fit_vals
+    fig, ax = plt.subplots()
+    fig.colorbar(ax.scatter(x[:, 0], x[:, 1], c=bound(x), s=4), label="bound of the perception error")
+    ax.set(title=f"degree {bound.degree}, constant {bound.theta_bias:.3f}", xlabel="$p_x$ [m]", ylabel="$p_y$ [m]")
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
 
-                fit_vals = (theta_val[:, None].T @ mons_val).clip(min=theta_bias_val)
 
-                plt.figure(), plt.scatter(data_x[:, 0], data_x[:, 1], c=fit_vals), plt.colorbar()
-                plt.title('theta_bias = ' + str(theta_bias_val) + ', degree = ' + str(degree))
-                plt.savefig(save_path + str(degree) + '_' + str(THRESH_KEEP) + '_' + str(THETA_BIAS_MAX) + '_' + str(sample_num) + '.png')
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--samples", type=int, nargs="+", default=[50, 100, 250, 500, 1500, 2500])
+    parser.add_argument("--degree", type=int, nargs="+", default=[3])
+    parser.add_argument("--coverage", type=float, nargs="+", default=[0.97])
+    parser.add_argument("--bias-max", type=float, nargs="+", default=[0.04], help="for the mixed-integer solvers")
+    parser.add_argument("--solver", choices=("lp", *SOLVERS), default="lp")
+    parser.add_argument("--time-limit", type=float, default=180.0, help="of a mixed-integer solver, in seconds")
+    parser.add_argument("--images", choices=("original", "rendered"), default="original")
+    parser.add_argument("--seed", type=int, default=0, help="of the choice of the samples")
+    parser.add_argument("--plot", action="store_true")
+    args = parser.parse_args()
+    states, errors = samples(args.images)
+    x, order = states[:, :2], np.random.default_rng(args.seed).permutation(len(states))
+    test = order[max(args.samples):]
+    if not len(test):
+        parser.error(f"only {len(states)} states: none are left for the test")
+    (HERE / "checkpoints").mkdir(exist_ok=True)
+    for count, degree, coverage, bias_max in product(args.samples, args.degree, args.coverage, args.bias_max):
+        fitted = order[:count]
+        bound = fit_bound(x[fitted], errors[fitted], degree, coverage, bias_max, solver=args.solver, time_limit=args.time_limit)
+        name = HERE / f"checkpoints/error_bound_{degree}_{coverage}_{bias_max}_{count}.npz"
+        bound.save(name)
+        print(f"{count} samples, degree {degree}, coverage {coverage}, constant up to {bias_max}: "
+              f"{100 * bound.coverage(x[test], errors[test]):.1f}% of {len(test)} other states within the bound, mean {bound(x).mean():.3f}")
+        if args.plot:
+            draw(bound, x, name.with_suffix(".png"))
 
-    print('done')
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

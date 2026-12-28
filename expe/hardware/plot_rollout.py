@@ -1,111 +1,52 @@
-from dyn.turtlebot_of import Turtlebot_OF
+"""Fig. 1 (c): the plan of the TurtleBot and its three runs. With the images of the robot in obs_imgs_DINO_1_6, (e) too."""
+
+from pathlib import Path
+from typing import Any
+
 import numpy as np
-from solver.SCP_OF_SLS import SCP_OF_SLS
-from datetime import datetime
-import os
-import time
 from matplotlib import pyplot as plt
-from util.footnote import add_footnote_time
-import matplotlib.gridspec as gridspec
-from PIL import Image, ImageDraw
 
-if __name__ == '__main__':
-    m = Turtlebot_OF()
+from vision_sls.experiments.scenarios import SCENARIOS
+from vision_sls.plotting.figures import letter, parser_for, save, use_paper_style
+from vision_sls.plotting.plans import DrawnPlan, draw_boxes, draw_circles, draw_paths
 
-    N = 60 # horizon length
+RUNS = ("1_6", "1_10", "1_11")
+IMAGES = Path("obs_imgs_DINO_1_6")  # not in the repository
+LABELS = {0: (-0.13, -0.33), 11: (0.22, -0.46), 23: (0.78, -0.4), 35: (1.6, -0.1), 47: (1.45, 1.44), 59: (1.82, 1.64)}
 
-    m.dt = 0.2
 
-    robot_radii = 0.2 
-    obstacles = [(np.array([0.745, 0.656]), 0.432+robot_radii), 
-                 (np.array([2.66, 0.72]), 0.254+robot_radii)
-                 ]
-    
-    x0 = np.array([0., 0., 0., 0., 0.]) 
-    xG = np.array([3., 1.5, 0., 0., 0.]) 
-    
-    scp_solution = np.load("Turtlebot_OF_DINO.npz")
-
-    # Create a figure for plotting
-    plt.rcParams.update({
-        "font.size": 14,  # larger base font
-        "axes.titlesize": 18,
-        "axes.labelsize": 16,
-        "legend.fontsize": 13
-    })
-    fig = plt.figure(figsize=(12, 6),layout='constrained')
-    gs = gridspec.GridSpec(2, 4, figure=fig, width_ratios=[4, 1, 1, 1])
-    
-    ax = fig.add_subplot(gs[:, 0])
-
-    X_fast = scp_solution['nominal_traj']
-
-    import matplotlib.patches as patch
-    for i, obstacle in enumerate(obstacles):
-        if i == 0:
-            p = patch.Circle(obstacle[0], obstacle[1], color="tab:red", alpha=0.8, label="Obstacle")
-        else:
-            p = patch.Circle(obstacle[0], obstacle[1], color="tab:red", alpha=0.8)
-        ax.add_patch(p)
-
-    for i in range(scp_solution['nominal_traj'].shape[1]):
-        # plot rectangle based on backoff
-        backoff_fast_sls = scp_solution['backoff_x'][i, :]
-        m.plot_tube_as_rectangle(backoff_fast_sls, X_fast[:, i], ax=ax)
-        h = ax.patches[-1]
-        h.set_facecolor("tab:green")
-        h.set_edgecolor("tab:green")
-        h.set_alpha(0.3)
-
-    # Plot nominal trajectory
-    ax.plot(X_fast[0,:], X_fast[1,:], 'g-', linewidth=2.5, label="nominal")
-
-    files = ["visited_poses_DINO_1_6.npz", "visited_poses_DINO_1_10.npz", "visited_poses_DINO_1_11.npz"]
-
-    for i, file in enumerate(files):
-        # label = f"rollout {i+1}"
-        actual_traj = np.load(file)
-        actual_traj = actual_traj["visited_poses"]
-        # ax.plot(actual_traj[0,:], actual_traj[1,:], 'b--', linewidth=2.5, label=label)
-        if i == 0:
-            ax.plot(actual_traj[0,:], actual_traj[1,:], 'b--', linewidth=2.5, label="Rollout")
-        else:
-            ax.plot(actual_traj[0,:], actual_traj[1,:], 'b--', linewidth=2.5)
-
-        for i in range(scp_solution['nominal_traj'].shape[1]):
-            backoff_fast_sls = scp_solution['backoff_x'][i, :]
-            if abs(X_fast[0,i] - actual_traj[0,i]) > backoff_fast_sls[0] or \
-                abs(X_fast[1,i] - actual_traj[1,i]) > backoff_fast_sls[1]:
-                print("out of tube: ", i)
-                print(abs(X_fast[0,i] - actual_traj[0,i]), " ", backoff_fast_sls[0])
-                print(abs(X_fast[1,i] - actual_traj[1,i]), " ", backoff_fast_sls[1])
-
-    ax.legend()
-
-    # ax.set_title("SCP-OF-SLS")
-    ax.set_xlabel("$p_x$")
-    ax.set_ylabel("$p_y$")
+def draw_runs(ax: Any, plan: DrawnPlan, runs: list[np.ndarray], obstacles: Any) -> None:
+    draw_circles(ax, obstacles, color="tab:red", alpha=0.8)
+    draw_boxes(ax, plan.states[:2], plan.tube[:2], color="tab:green", alpha=0.3, linewidth=2)
+    (nominal,) = ax.plot(*plan.states[:2], color="green", linewidth=2.5)
+    rollout = [draw_paths(ax, run[None], color="blue", linestyle="--", linewidth=2.5) for run in runs][0]
+    for step, position in LABELS.items():
+        ax.plot(*plan.states[:2, step], "ko", markersize=7)
+        ax.annotate(f"$t={step}$", plan.states[:2, step], position, fontsize=16, arrowprops={"arrowstyle": "-|>", "color": "black"})
+    ax.annotate("reachable\ntube", (1.73, 0.97), (0.98, 1.68), fontsize=24, ha="center", arrowprops={"arrowstyle": "-|>", "color": "black"})
+    ax.legend([ax.patches[0], nominal, rollout], ["Obstacle", "Nominal", "Rollouts"], loc="upper right", labelspacing=0.2, borderaxespad=0.2)
+    ax.set(xlim=(-0.15, 3.24), ylim=(-0.93, 2.5), xlabel="$p_x$ [m]", ylabel="$p_y$ [m]", aspect="equal")
     ax.grid(True)
-    ax.set_aspect('equal', adjustable='datalim')
 
-    # ----------------------------------------------
-    axs = []
-    plot_steps = [59, 47, 35, 23, 11, 0]
-    for row in range(2):
-        for col in range(1, 4):
-            ax = fig.add_subplot(gs[row, col])
-            t = plot_steps.pop()
-            file = f"obs_imgs_DINO_1_6/frame_{t:03d}.png"
-            ax.imshow(np.asarray(Image.open(file)))
-            ax.set_title(f"step={t:d}")
+
+def main() -> None:
+    args = parser_for(__doc__).parse_args()
+    use_paper_style(font_size=14, axes_labelsize=20, legend_fontsize=15)
+    fig, ax = plt.subplots(figsize=(6, 6))
+    draw_runs(ax, DrawnPlan.load("data/turtlebot_CE_0.npz"),
+              [np.load(f"visited_poses_DINO_{run}.npz")["visited_poses"] for run in RUNS], SCENARIOS["turtlebot"](0).obstacles)
+    letter(ax, "c", 0.82, 0.13)
+    save(fig, "imgs/turtlebot_rollout.png", args.pdf, bbox_inches="tight")
+
+    if IMAGES.exists():
+        fig, axes = plt.subplots(1, len(LABELS), figsize=(12, 2), gridspec_kw={"wspace": 0.02})
+        for ax, step in zip(axes, LABELS, strict=True):
+            ax.imshow(plt.imread(IMAGES / f"frame_{step:03d}.png"))
+            ax.text(0.5, 0.04, f"$t={step}$", transform=ax.transAxes, fontsize=25, color="white", ha="center")
             ax.axis("off")
-            axs.append(ax)
+        letter(axes[0], "e", 0.02, 0.98, "white", size=33)
+        save(fig, "imgs/turtlebot_images.png", args.pdf, bbox_inches="tight")
 
-    # Save the plot
-    # plt.tight_layout()
-    # file_path = "imgs/" + "turtlebot_rollout" + ".pdf"
-    # plt.savefig(file_path, format="pdf", dpi=300, bbox_inches='tight')
-    file_path = "imgs/" + "turtlebot_rollout" + ".png"
-    plt.savefig(file_path, format="png", dpi=300, bbox_inches='tight')
-    # plt.close()
-    
+
+if __name__ == "__main__":
+    main()

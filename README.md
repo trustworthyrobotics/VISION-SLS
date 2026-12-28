@@ -1,29 +1,109 @@
-## Environment Setup (MiniConda)
+# VISION-SLS: Safe Perception-Based Control from Learned Visual Representations via System Level Synthesis
 
-1. Clone the repository and fetch branches:
-   - `git clone --single-branch --branch main https://github.com/trustworthyrobotics/VISION-SLS.git`
-   - `cd Safe-Perception-SLS`
+**Antoine P. Leeman\*, Shuyu Zhan\*, Melanie N. Zeilinger, Glen Chou** (\* equal contribution) · ETH Zürich and Georgia Tech
 
-2. Create a Conda environment and install dependencies:
-   - `conda env create -f safe-percpetion-sls.yml`
-   - `pip install -e .`
+**RSS 2026** · [Paper (arXiv)](https://arxiv.org/abs/2604.24894) · [Project page and videos](https://trustworthyrobotics.github.io/VISION-SLS/) · [Hardware code (ROS 2)](https://github.com/nexuszhan/turtlebot4_ws/tree/main)
 
-Note: We only tested the setup in Ubuntu 22 OS and cannot guarantee it will work on other systems. 
+<p align="center"><img src="docs/media/humanoid.gif" width="360" alt="The 59-dimensional G1 humanoid following a plan of VISION-SLS"></p>
 
-The ROS2 code for running hardware experiment is in [this repo](https://github.com/nexuszhan/turtlebot4_ws/tree/main). 
+A robot that steers from camera images never knows its state exactly: what it sees depends on where it is, and so does how wrong its estimate can be. VISION-SLS plans a trajectory **and** a feedback controller that keep the robot safe for every perception error within a learned bound, so constraints such as obstacles hold with a guarantee, not on average.
 
-## Introduction to Repo Layout
+<p align="center"><img src="docs/media/method.png" width="760" alt="Each camera image goes through DINOv2 features and a learned map to a low-dimensional measurement; the SLS controller turns the measurements into inputs"></p>
 
-The dyn directory contains the definitions of dynamics used in the experiments.
+1. **Perception.** Each camera image goes through a pretrained vision model (DINOv2) and a small learned map to a low-dimensional measurement, with an error bound that depends on the state and is calibrated on data.
+2. **Planning.** System Level Synthesis optimizes the nominal trajectory and a causal output-feedback controller together, so that the whole tube of possible trajectories satisfies the constraints. Where perception is poor, the plan moves the robot to see better first.
+3. **Solver.** Sequential convex programming with Riccati recursions solves this nonconvex problem in seconds, where a generic SDP solver takes minutes.
 
-The expe directory contains code for running experiments. 
-   - main_*.py runs our robust MPC algorithm and saves the plan to a .npz file
-   - run_*.py runs the plan in a simulated environment
+## Results
 
-The perception_utils directory contains functions for percpetion. 
+Success rate in closed loop, under random disturbances, against a certainty-equivalent (CE) and a non-robust (NR) controller (Table I of the paper):
 
-The solver directory contains implementation of our method. 
+| | Ours | CE | NR |
+| --- | --- | --- | --- |
+| Light-dark | **100%** | 90.1% | 87.7% |
+| 4D car, through the camera | **98.5%** | 93.5% | 48.1% |
+| 10D quadrotor, through the camera | **100%** | 100% | 29.5% |
+| 59D humanoid | **100%** | 100% | 2% |
 
-## Tips
+On a TurtleBot 4 steering from its onboard camera, all 3 runs stayed inside the planned tube and avoided the furniture.
 
-For the first time running our algorithm with parallel double Riccati enabled, the numba function can take some time to compile. 
+### What you can reproduce
+
+- **On any computer:** the light-dark results, all plans, and the 4D car with its recorded perception errors instead of the camera.
+- **With matching hardware:** the rollouts of the 4D car and the quadrotor through the camera. The rendered images may differ between GPUs, and the perception networks were trained on those of an NVIDIA GPU on Linux, so other hardware may need its own training. For macOS on an M1 we propose a fix of the images of the 4D car, which still differ slightly from the original ones; those of the quadrotor need none.
+- **With the robot:** the TurtleBot runs. The three recorded ones are here.
+
+For the humanoid, the repository has one start and draws the others at random near it.
+
+[Reproducing the paper](docs/reproduce.md#what-you-can-reproduce) has the commands, the check of your computer's images and the training recipe.
+
+## Installation
+
+```
+git clone https://github.com/trustworthyrobotics/VISION-SLS.git && cd VISION-SLS
+conda create -n vision-sls python=3.10 && conda activate vision-sls       # Linux
+conda env create -f environment-macos.yml && conda activate vision-sls    # macOS (Apple silicon)
+pip install -c requirements.lock -e ".[dev,images]"     # leave out images to run the planners only, without PyBullet and DINOv2
+pytest -m "not regression"         # a minute
+```
+
+`requirements.lock` has the versions that the tests run with.
+
+## Quick start
+
+From the root of the repository:
+
+```
+# Light-dark: plan, then 50 rollouts, in seconds
+python -m vision_sls.experiments light-dark
+
+# The 4D car, simulated with twice the process noise it was planned for: plan, then simulate
+python -m vision_sls.experiments --config expe/configs/parking-lot-sensitivity.yaml
+python -m vision_sls.experiments --config expe/configs/parking-lot-sensitivity.yaml --simulate-only
+
+# The 4D car through the camera and DINOv2 (opens a PyBullet window; the rates need matching hardware, see above)
+(cd expe/parking_lot && python main_parking_lot.py && python run_parking_lot_dino.py ours 10)
+```
+
+Each run writes its plan, its rollouts and a record of its configuration in `data/`.
+
+## Compare your own method
+
+Compare perception-based output-feedback controllers on the same task, under the same noise:
+
+| To add | Write | Register it in |
+| --- | --- | --- |
+| Robot: dynamics, measurement equation, limits, noise | a `Model` in `src/vision_sls/dyn`, such as `light_dark_of.py` | |
+| Experiment: start, goal, horizon, costs, obstacles | a `Scenario` in `src/vision_sls/experiments/scenarios.py` | `SCENARIOS`, same file |
+| Controller | a class in `src/vision_sls/control` with `information` (what it observes and knows), `reset(env_ids)` and `act(observations)` | `CONTROLLERS` in `src/vision_sls/experiments/components.py`; `OWN_PLAN` too if it does not follow our plan |
+| Simulator | a class in `src/vision_sls/simulation` | `SIMULATORS` in `components.py` |
+| Perception | a class in `src/vision_sls/perception` | `PERCEPTIONS` in `components.py` |
+
+A sweep then runs the controllers side by side and writes the success and violation rates of each in `sweep.csv`, here for ours and the plan without feedback:
+
+```
+python -m vision_sls.experiments.sweep light-dark --vary controller=sls,open-loop --output results/comparison
+```
+
+[The code](docs/code.md) describes these interfaces.
+
+## Documentation
+
+- [Reproducing the paper](docs/reproduce.md): the commands behind each figure and table.
+- [The code](docs/code.md): the components (planner, policy, simulator, perception, evaluator), how to add one, experiment files, sweeps over model coefficients.
+
+## Citation
+
+```bibtex
+@inproceedings{leeman2026visionsls,
+  title     = {{VISION-SLS}: Safe Perception-Based Control from Learned Visual Representations via System Level Synthesis},
+  author    = {Leeman, Antoine P. and Zhan, Shuyu and Zeilinger, Melanie N. and Chou, Glen},
+  booktitle = {Robotics: Science and Systems (RSS)},
+  year      = {2026},
+  note      = {Extended version: arXiv:2604.24894}
+}
+```
+
+## License
+
+MIT, see [LICENSE](LICENSE). The robot models and some images come from others, see [THIRD_PARTY.md](THIRD_PARTY.md).

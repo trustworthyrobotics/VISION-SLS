@@ -1,3 +1,4 @@
+# The Linux environment of the paper, as it was. To install the package, see the README.
 name: safe-perception-sls
 channels:
   - conda-forge

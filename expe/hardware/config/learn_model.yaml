@@ -1,33 +1,33 @@
-device: "cuda"
+# Settings of train_observability.py. The files are relative to expe/hardware. An unknown setting is an error.
+device: auto # an NVIDIA GPU if there is one, otherwise the CPU; or a device of torch, such as cpu or mps
 seed: 123
 
 dataset:
-  load_filename: "dataset/data.pt"
-  load_dino_filename: ""
-  split: [0.95, 0.05]
+  load_filename: dataset/data.pt # states and DINOv2 features
+  split: [0.95, 0.05] # training and validation
 
 model:
-  z_dim: 1024
-  u_dim: 2
-  y_red_dim: 3
-  x_dim: 3
+  z_dim: 1024 # features of DINOv2 vitl14
+  y_red_dim: 3 # measurements
+  x_dim: 3 # states beyond those of the dataset are drawn at random
+  hidden: null # sizes of the hidden layers, such as [512, 512]; null for those of the network
+  activation: null # Mish, Tanh, ReLU, ...; null for GELU
+  output_activation: null # such as Tanh; null for none
 
 losses:
-  weight_CPC: 1.0
-  weight_dyn: 1.0
-  weight_recon: 1.0
-
-saving:
-  save_best_model: 1
+  weight_observability: 0.0 # 1.0 makes every direction of the pose equally visible in C
+  weight_sparsity: 0.0 # above 0, drives entries of C to zero
 
 train:
+  lr: 1.0e-3
+  epochs: 1000
+  batch_size: 64
+  decay: null # {epochs: 5000, factor: 0.95}: lower the learning rate in steps too
+  warm_start: false # start from load_ckpt
+  load_ckpt: checkpoints/turtlebot_val.pt
+  save_ckpt_train: checkpoints/turtlebot_local_train.pt # those without "local" are the networks of the paper
+  save_ckpt_val: checkpoints/turtlebot_local_val.pt
   wandb:
-    enabled: True
+    enabled: false # sends the settings and losses to wandb.ai; needs pip install wandb
     project: null
     entity: null
-  lr: 1e-3
-  epochs: 1000 #10000
-  batch_size: 64
-  load_ckpt: "../data/checkpoints/unicycle/unicycle_checkpoint.pt"
-  save_ckpt_train: "/home/nexus/Desktop/robust-nmpc/expe/hardware/checkpoints/turtlebot_train.pt"
-  save_ckpt_val: "/home/nexus/Desktop/robust-nmpc/expe/hardware/checkpoints/turtlebot_val.pt"

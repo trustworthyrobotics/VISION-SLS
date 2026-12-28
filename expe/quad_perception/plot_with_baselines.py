@@ -1,182 +1,112 @@
-from util.plot_3d import *
-import os
+"""Fig. 5: the quadrotor and its baselines, from the plans and rollouts in data."""
+
+from typing import Any
+
 import numpy as np
 from matplotlib import pyplot as plt
-import matplotlib.gridspec as gridspec
-from PIL import Image, ImageDraw
+from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
 
-plt.rcParams.update({
-    "text.usetex": True,
-    "font.family": "serif",
-    "figure.dpi": 300,
-    "axes.labelsize": 20,
-    "font.size": 15,  # larger base font
-    "axes.titlesize": 18,
-    "legend.fontsize": 20
-})
+from vision_sls.experiments.scenarios import SCENARIOS
+from vision_sls.plotting.figures import letter, parser_for, save, use_paper_style
+from vision_sls.plotting.plans import DrawnPlan, DrawnRollouts, draw_boxes, draw_circles
+from vision_sls.plotting.scene3d import draw_boxes_3d, draw_cylinders
 
-
-name = "Quad10d_OF_Perception"
-obstacles = [(np.array([1., 1.]), 0.2), (np.array([-1.5, 4.]), 0.2), (np.array([0.5, 3.]), 0.2),
-                 (np.array([-0.5, 1.]), 0.2), (np.array([-1., 2.5]), 0.2)]
-base_path = os.path.dirname(__file__)
-
-scp_solution = np.load(os.path.join(base_path, "data/quad10d_perception_0.npz"))
-X_fast = scp_solution['nominal_traj']
-backoff_fast = scp_solution['backoff_x']  
-
-scp_solution_no_info_gather = np.load(os.path.join(base_path, "data/quad10d_perception_CE_0.npz"))
-X_fast_no_info_gather = scp_solution_no_info_gather['nominal_traj']
-backoff_fast_no_info_gather = scp_solution_no_info_gather['backoff_x']  
-
-scp_solution_unrobust = np.load(os.path.join(base_path, "data/quad10d_perception_nonrobust_0.npz"))
-X_fast_unrobust = scp_solution_unrobust['nominal_traj']
-backoff_fast_unrobust = scp_solution_unrobust['backoff_x']
-
-rollout_data = np.load(os.path.join(base_path, "data/rollout_0.npz"))
-rollout_states = rollout_data["rollout_states"]
-feedback_error = rollout_data["feedback_error"]
-feedback_error_terminal = rollout_data["feedback_error_terminal"]
-openloop_error = rollout_data["openloop_error"]
-openloop_error_terminal = rollout_data["openloop_error_terminal"]
-avg_inference_time = rollout_data["avg_inference_time"]
-
-rollout_data_unrobust = np.load(os.path.join(base_path, "data/rollout_nonrobust_0.npz"))
-rollout_states_unrobust = rollout_data_unrobust["rollout_states"]
-
-print("feedback error: {:.3f}, {:.3f}".format(feedback_error, feedback_error_terminal))
-print("openloop error: {:.3f}, {:.3f}".format(openloop_error, openloop_error_terminal))
-print("average inference time: {:.3f}".format(avg_inference_time))
-
-# positions
-px, py, pz = X_fast[0, :], X_fast[1, :], X_fast[2, :]
-px0, py0, pz0 = X_fast_no_info_gather[0, :], X_fast_no_info_gather[1, :], X_fast_no_info_gather[2, :]
-
-# per-step half-sizes for boxes (x,y,z)
-hf = np.abs(backoff_fast[:, :3])
-hi = np.abs(backoff_fast_no_info_gather[:, :3])
-
-# bounds including boxes
-x_min = min((px - hf[:, 0]).min(), (px0 - hi[:, 0]).min())
-x_max = max((px + hf[:, 0]).max(), (px0 + hi[:, 0]).max())
-y_min = min((py - hf[:, 1]).min(), (py0 - hi[:, 1]).min())
-y_max = max((py + hf[:, 1]).max(), (py0 + hi[:, 1]).max())
-z_min = min((pz - hf[:, 2]).min(), (pz0 - hi[:, 2]).min())
-z_max = max((pz + hf[:, 2]).max(), (pz0 + hi[:, 2]).max())
+COLORS = {"ours": "tab:green", "CE": "tab:blue", "nonrobust": "tab:orange"}
+TUBES = ("CE", "ours")  # the plans that are drawn with their tube
+NEAR = (2, 4)  # the obstacles near the plans
+FLOOR = 1.0  # height, in m
+SIZE = np.array([627, 460])  # of the figure, in pt
+STEPS = {0: (12, -3), 10: (8, -3), 16: (7, -3), 24: (-12, 0), 28: (-46, 3), 34: (-46, 3)}  # shown: where their label is, in pt
 
 
-fig = plt.figure(figsize=(12, 6),layout='constrained')
-gs = gridspec.GridSpec(2, 4, figure=fig, width_ratios=[4, 1, 1, 1])
+def draw_scene(ax: Any, plans: dict[str, DrawnPlan], rollouts: dict[str, DrawnRollouts], obstacles: Any) -> None:
+    """(a)"""
+    lowest = np.min([(plans[variant].states - plans[variant].tube).min(axis=1) for variant in TUBES], axis=0)
+    highest = np.max([(plans[variant].states + plans[variant].tube).max(axis=1) for variant in TUBES], axis=0)
+    x, z = ((lowest[i], highest[i]) for i in (0, 2))
+    draw_cylinders(ax, obstacles, z, FLOOR)
+    for variant, plan in plans.items():
+        if variant in TUBES:
+            draw_boxes_3d(ax, plan.states[:3], plan.tube[:3], COLORS[variant])
+        for rollout in rollouts[variant].closed_loop if variant in rollouts else ():
+            ax.plot(*rollout[:3], color=COLORS[variant], linestyle="--", linewidth=1)
+        ax.plot(*plan.states[:3], color=COLORS[variant], linewidth=1.5)
+    ax.scatter(*plans["ours"].states[:3, list(STEPS)], color="black", s=30, depthshade=False)
+    ax.view_init(elev=38, azim=-120, roll=3)
+    ax.set(xlim=x, ylim=(2, 3.5), zlim=z)
+    ax.set_box_aspect((1.5, 1, 0.7))
+    ax.set_xlabel("$p_x$ [m]", labelpad=8)
+    ax.set_ylabel("$p_y$ [m]", labelpad=8)
+    ax.set_zlabel("$p_z$ [m]", labelpad=0)
 
-ax = fig.add_subplot(gs[:, 0], projection='3d')
 
-obstalce_proxy = plot_3d_obstacles(obstacles, z_min, z_max, ax)
+def draw_from_above(ax: Any, plans: dict[str, DrawnPlan], rollouts: dict[str, DrawnRollouts], obstacles: Any) -> None:
+    """(b): y to the left and x upwards."""
+    draw_circles(ax, [(center[::-1], radius) for center, radius in obstacles], fill=False, edgecolor="red", linewidth=1.6, alpha=0.9)
+    for variant, plan in plans.items():
+        if variant in TUBES:
+            draw_boxes(ax, plan.states[1::-1], plan.tube[1::-1], facecolor=COLORS[variant], edgecolor="none", alpha=0.33)
+        for rollout in rollouts[variant].closed_loop if variant in rollouts else ():
+            ax.plot(rollout[1], rollout[0], color=COLORS[variant], linestyle="--", linewidth=1)
+        ax.plot(plan.states[1], plan.states[0], color=COLORS[variant], linewidth=1.5)
+    for step, offset in STEPS.items():
+        position = plans["ours"].states[1::-1, step]
+        ax.plot(*position, "ko", markersize=5.5, clip_on=False, zorder=5)
+        far = abs(offset[0]) > 20
+        ax.annotate(f"$t={step}$", position, offset, textcoords="offset points", ha="left" if offset[0] > 0 else "right",
+                    fontsize=13, zorder=6, arrowprops={"arrowstyle": "-|>", "color": "black"} if far else None)
+    ax.set(xlim=(3.25, 2.15), ylim=(-1.525, 0.9), xlabel="$p_y$ [m]", ylabel="$p_x$ [m]", facecolor="0.95", axisbelow=True)
+    ax.set_xticks(np.arange(2.2, 3.3, 0.2))
+    ax.yaxis.tick_right()
+    ax.yaxis.set_label_position("right")
+    ax.yaxis.labelpad = 0
+    ax.tick_params(pad=2)
+    ax.spines[["left", "top"]].set_visible(False)
+    ax.grid(True)
 
-line_fast, tube_fast, line_rollout = plot_3d_rollout(X_fast, hf, "tab:green", "Optimal", x_min, x_max, y_min, y_max, z_min, z_max, ax, rollout_states)
-line_no_info_gather, tube_fast_no_info_gather, _ = plot_3d_rollout(X_fast_no_info_gather, hi, "tab:blue", "CE", x_min, x_max, y_min, y_max, z_min, z_max, ax)
-line_fast_unrobust, tube_fast_unrobust, line_rollout_unrobust = plot_3d_rollout(X_fast_unrobust, np.abs(backoff_fast_unrobust[:, :3]), "tab:orange", "Non-robust", 
-                                                            x_min, x_max, y_min, y_max, z_min, z_max, ax, rollout_states_unrobust)
-ax.legend(handles=[line_fast, tube_fast, line_rollout, 
-                   line_no_info_gather, tube_fast_no_info_gather, 
-                   line_fast_unrobust, line_rollout_unrobust, 
-                   obstalce_proxy], loc="upper left", fontsize=12, ncol=2)
-# tick labels
-ax.tick_params(axis='both', which='major', labelsize=12)
-ax.tick_params(axis='z', which='major', labelsize=12)
 
-ax.set_box_aspect([1, 1, 0.7])
-ax.grid(True)
+def main() -> None:
+    args = parser_for(__doc__).parse_args()
+    use_paper_style(font_size=12, axes_labelsize=14, legend_fontsize=15)
+    obstacles = [SCENARIOS["quadrotor"](0).obstacles[i] for i in NEAR]
+    plans = {variant: DrawnPlan.load(f"data/quad10d_perception_{name}.npz")
+             for variant, name in (("CE", "CE_0"), ("ours", "0"), ("nonrobust", "nonrobust_0"))}
+    rollouts = {"ours": DrawnRollouts.load("data/rollout_0.npz"), "nonrobust": DrawnRollouts.load("data/rollout_nonrobust_0.npz")}
 
-# enforce equal x–y scale so circles look like circles
-xr = x_max - x_min
-yr = y_max - y_min
-r = 0.5 * max(xr, yr)
-xmid = 0.5 * (x_max + x_min)
-ymid = 0.5 * (y_max + y_min)
+    fig = plt.figure(figsize=SIZE / 72)
 
-ax.set_xlim(xmid - r, xmid + r)
-ax.set_ylim(ymid - r, ymid + r)
-ax.set_box_aspect([1, 1, 0.7])  # keep x and y visually square
+    def add_axes(left: float, bottom: float, width: float, height: float, **options: Any) -> Any:
+        """:param left, bottom, width, height: in pt"""
+        return fig.add_axes((left / SIZE[0], bottom / SIZE[1], width / SIZE[0], height / SIZE[1]), **options)
 
-# ----------------------------------------------
-axes = []
-plot_steps = [34, 28, 24, 16, 10, 0]
-for row in range(2):
-    for col in range(1, 4):
-        ax = fig.add_subplot(gs[row, col])
-        t = plot_steps.pop()
-        file = f"video_frames/frame_{t:03d}.png"
-        ax.imshow(np.asarray(Image.open(file)))
-        ax.set_title(f"step={t:d}")
+    ax_scene = add_axes(35.7, 101, 391, 391, projection="3d")
+    ax_above = add_axes(457, 165, 121, 286)
+    draw_scene(ax_scene, plans, rollouts, obstacles)
+    draw_from_above(ax_above, plans, rollouts, obstacles)
+
+    def line(color: str, **style: Any) -> Line2D:
+        return Line2D([], [], color=color, **style)
+
+    dashed = {"linestyle": "--", "linewidth": 1}
+    fig.legend(
+        [line("tab:green"), Patch(color="tab:green", alpha=0.25), line("tab:green", **dashed), line("tab:blue"),
+         Patch(color="tab:blue", alpha=0.25), line("tab:orange"), line("tab:orange", **dashed), line("red")],
+        ["Optimal trajectory", f"Optimal tubes (cost={plans['ours'].cost_label})", "Optimal rollouts", "CE trajectory",
+         f"CE tubes (cost={plans['CE'].cost_label})", "Non-robust trajectory", "Non-robust rollouts", "Obstacle"],
+        loc="upper left", bbox_to_anchor=(0, 1), ncol=2, labelspacing=0.15, borderaxespad=0.3)
+
+    for i, step in enumerate(STEPS):  # (c)
+        ax = add_axes(1 + 105 * i, 1.5, 100, 100)
+        ax.imshow(plt.imread(f"video_frames/frame_{step:03d}.png"))
+        ax.text(0.5, 0.97, f"$t={step}$", transform=ax.transAxes, fontsize=25, color="white", ha="center", va="top")
         ax.axis("off")
-        axes.append(ax)
+    page = add_axes(0, 0, *SIZE)
+    page.axis("off")
+    for name, x, y, color in (("a", 0.008, 0.32, "black"), ("b", 0.632, 0.32, "black"), ("c", 0.001, 0.095, "white")):
+        letter(page, name, x, y, color, size=33)
+    save(fig, "imgs/quad_perception.png", args.pdf)
 
-fig.savefig("imgs/quad_perception.png", format="png", dpi=300, bbox_inches='tight')
-# fig.savefig("imgs/quad_perception.pdf", format="pdf", dpi=300, bbox_inches='tight')
 
-# ------------------------------------------
-fig, ax = plt.subplots(1, 1, figsize=(10,6))
-import matplotlib.patches as patch
-
-for obstacle in obstacles:
-    p = patch.Circle(obstacle[0], obstacle[1], fill=False, 
-                    edgecolor="tab:red", linewidth=2, alpha=0.8)
-    ax.add_patch(p)
-
-for i in range(X_fast.shape[1]):
-    # plot rectangle based on backoff
-    backoff_fast_sls = backoff_fast[i, :]
-    width, height = 2*backoff_fast_sls[0], 2*backoff_fast_sls[1]
-    x_center, y_center = X_fast[0,i], X_fast[1,i]
-
-    # Calculate bottom-left corner based on center
-    bottom_left_x = x_center - width / 2
-    bottom_left_y = y_center - height / 2
-
-    # Create a rectangle with the specified attributes
-    rectangle = patch.Rectangle(
-        (bottom_left_x, bottom_left_y),  # Bottom-left corner
-        width,  # Width
-        height,  # Height
-        facecolor='lightgreen',  # Light green background
-        edgecolor='green',  # Green edges
-        linewidth=2,  # Edge line width
-        alpha=0.3  # Transparency
-    )
-    ax.add_patch(rectangle)
-    # ----------------------
-    backoff_initial = backoff_fast_no_info_gather[i,:]
-    width, height = 2*backoff_initial[0], 2*backoff_initial[1]
-    x_center, y_center = X_fast_no_info_gather[0,i], X_fast_no_info_gather[1,i]
-
-    # Calculate bottom-left corner based on center
-    bottom_left_x = x_center - width / 2
-    bottom_left_y = y_center - height / 2
-
-    # Create a rectangle with the specified attributes
-    rectangle = patch.Rectangle(
-        (bottom_left_x, bottom_left_y),  # Bottom-left corner
-        width,  # Width
-        height,  # Height
-        facecolor='lightgreen',  # Light green background
-        edgecolor='green',  # Green edges
-        linewidth=2,  # Edge line width
-        alpha=0.3  # Transparency
-    )
-    ax.add_patch(rectangle)
-
-ax.plot(X_fast[0, :], X_fast[1, :], "tab:green", linewidth=1)
-for i in range(rollout_states.shape[0]):
-    ax.plot(rollout_states[i, 0, :], rollout_states[i, 1, :], "tab:green", linestyle='--', linewidth=1)
-
-ax.plot(X_fast_no_info_gather[0, :], X_fast_no_info_gather[1, :], "tab:blue", linewidth=1)
-
-ax.plot(X_fast_unrobust[0,:], X_fast_unrobust[1,:], "tab:orange", linewidth=1)
-for i in range(rollout_states_unrobust.shape[0]):
-    ax.plot(rollout_states_unrobust[i, 0, :], rollout_states_unrobust[i, 1, :], "tab:orange", linestyle='--', linewidth=1)
-
-ax.set_xlim(-1.5, -0.5)
-ax.set_ylim(2., 3.)
-ax.set_aspect('equal', adjustable='box')
-
-fig.savefig("imgs/quad_perception_zoom.png", format="png", dpi=300, bbox_inches="tight")
+if __name__ == "__main__":
+    main()

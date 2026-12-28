@@ -1,0 +1,17 @@
+# Light-dark, with the revised solver, the default. Plans and simulates:
+#   python -m vision_sls.experiments --config expe/configs/revised/light-dark.yaml --output results/revised
+scenario: light-dark
+plan:
+  variant: ours  # or CE, nonrobust
+  index: 0  # start, 0 to 14
+  solver:
+    delayed_process_noise: true  # process noise in the tube: at the state that it comes from
+    delayed_noise: true  # sensor noise in the gradient of the tube cost: one step before, as in the tube
+    convex_tube_cost: true  # Hessian of the tube cost: without its negative curvature
+    qp_solver: qpoases
+    max_iterations: 100
+    accept_unconverged: false  # at max_iterations: no plan
+    H_reg_coef: 1.0e-6  # regularization of the steps
+rollouts:
+  count: 50
+  seed: 42

@@ -1,0 +1,6 @@
+# The 4D car with the tube as one SDP, the benchmark, about 15 minutes. Needs a MOSEK licence. The scenario sets the solver,
+# as its constraints, weights and goal are those of an earlier set-up too.
+#   python -m vision_sls.experiments --config expe/configs/parking-lot-sdp.yaml --output results/sdp
+scenario: parking-lot-sdp
+plan:
+  variant: ours

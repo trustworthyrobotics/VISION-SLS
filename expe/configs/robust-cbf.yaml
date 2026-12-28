@@ -1,0 +1,9 @@
+# The baseline on the F1/10 car, written after the article of Yang et al. (2023). It estimates the position from the LiDAR:
+#   python -m vision_sls.experiments --config expe/configs/robust-cbf.yaml --output results/robust-cbf
+#   python -m vision_sls.experiments --config expe/configs/robust-cbf.yaml --controller vanilla-cbf --output results/robust-cbf
+scenario: f1tenth
+rollouts:
+  count: 100
+  seed: 42
+  controller: robust-cbf
+  perception: lidar-state

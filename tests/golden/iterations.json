@@ -1,0 +1,10 @@
+{
+  "light-dark": 23,
+  "quad10d_perception_0": 12,
+  "quad10d_perception_CE_0": 5,
+  "quad10d_perception_nonrobust_0": 12,
+  "turtlebot_CE_0": 6,
+  "unicycle_of_perception_0": 70,
+  "unicycle_of_perception_CE_0": 3,
+  "unicycle_of_perception_nonrobust_1": 30
+}

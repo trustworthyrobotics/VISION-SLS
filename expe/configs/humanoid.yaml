@@ -1,0 +1,9 @@
+# The humanoid of Table I, one start. Plans for hours; then the rollouts, without a camera:
+#   python -m vision_sls.experiments --config expe/configs/humanoid.yaml --output results/humanoid
+#   python -m vision_sls.experiments --config expe/configs/humanoid.yaml --output results/humanoid --simulate-only
+scenario: humanoid
+plan:
+  variant: ours  # or nonrobust; CE is the same plan, as the noise bound is constant
+rollouts:
+  count: 50
+  seed: 0

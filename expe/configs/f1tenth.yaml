@@ -1,0 +1,6 @@
+# The F1/10 car in a hallway, with a LiDAR. Plan, then simulate, in less than a minute:
+#   python -m vision_sls.experiments --config expe/configs/f1tenth.yaml --output results/f1tenth
+scenario: f1tenth
+rollouts:
+  count: 100
+  seed: 42

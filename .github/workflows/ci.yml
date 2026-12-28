@@ -1,0 +1,29 @@
+name: CI
+on: pull_request  # once per push to it; main only changes through pull requests, so its state has been tested
+concurrency: {group: "${{ github.head_ref }}", cancel-in-progress: true}  # a new push replaces the run of the last one
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.10", cache: pip}
+      - run: pip install -c requirements.lock -e ".[dev]"
+      - run: ruff check .
+      - run: mypy || { mypy | sed 's/^/::error::/'; exit 1; }  # show the errors on the summary page
+
+  test:
+    name: test (ubuntu-latest)  # required by the protection of main; macOS has its own workflow
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.10", cache: pip}
+      # the default Linux wheel brings CUDA
+      - run: pip install "torch==2.0.1" "torchvision==0.15.2" --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -c requirements.lock -e ".[perception,train,dev]"
+      - run: pip install -c requirements.lock -e ".[images]"
+      - run: pytest

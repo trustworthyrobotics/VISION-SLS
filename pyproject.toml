@@ -1,0 +1,78 @@
+[build-system]
+requires = ["setuptools>=65,<81"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vision-sls"
+version = "1.0"
+description = "Output-feedback system level synthesis with learned perception"
+readme = "README.md"
+requires-python = ">=3.10,<3.12"
+license = {text = "MIT"}
+dependencies = [
+    "casadi>=3.6.7",
+    "cvxpy>=1.6",
+    "matplotlib>=3.9",
+    "numba>=0.61",
+    "numpy>=1.24,<2",
+    "pyyaml>=6",
+    "scipy>=1.14",
+    "shapely>=2.0",
+]
+
+[project.optional-dependencies]
+# models with a learned perception error bound
+perception = ["torch>=2.0.1"]
+# rollouts through the PyBullet cameras and the DINOv2 networks; downloads DINOv2 on first use
+# the racecar of PyBullet needs an old gym, and the pkg_resources of setuptools
+images = ["gym>=0.21,<0.26", "pillow>=10", "pybullet>=3.2.5", "setuptools<81",
+          "torch>=2.0.1", "torchvision>=0.15", "tqdm>=4.66"]
+# the training scripts of expe/hardware and expe/parking_lot, on top of perception
+train = ["tqdm>=4.66"]
+# MOSEK benchmarks, needs a licence
+sdp = ["mosek>=11"]
+dev = ["hypothesis>=6.100", "mypy==1.18.2", "pytest>=8.3", "ruff==0.14.0", "types-PyYAML"]
+
+[tool.uv]  # for requirements.lock, see docs/code.md
+constraint-dependencies = ["pybullet==3.2.5 ; sys_platform == 'darwin'"]  # the version of conda-forge, PyPI has no wheel
+
+[tool.setuptools]
+license-files = ["LICENSE", "THIRD_PARTY.md", "licenses/*"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+vision_sls = ["**/*.dylib", "**/*.npz", "**/*.pt", "**/*.so", "**/*.STL", "**/*.urdf"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-markers"
+markers = ["regression: solves a full experiment and compares the plan with a stored one",
+           "slow: takes minutes, only runs with --slow"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "NPY", "UP"]
+ignore = ["E741"]  # I is the identity
+
+[tool.mypy]
+files = ["src/vision_sls", "tests"]
+mypy_path = "src"
+ignore_missing_imports = true
+explicit_package_bases = true
+
+[[tool.mypy.overrides]]
+module = ["vision_sls.solver.*", "vision_sls.dyn.*", "vision_sls.control.*", "vision_sls.perception.*",
+          "vision_sls.training.*", "vision_sls.plotting.*", "vision_sls.geometry", "vision_sls.settings",
+          "vision_sls.interfaces"]
+disallow_untyped_defs = true  # every function has type annotations
+disallow_incomplete_defs = true
+
+[[tool.mypy.overrides]]
+module = "pydrake.*"  # optional, and its stubs have a syntax error
+follow_imports = "skip"
+follow_imports_for_stubs = true

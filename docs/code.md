@@ -1,0 +1,110 @@
+# The code
+
+`solver.solve(...)` returns an `SCPSolution`, with entries such as `solution.primal_x` or `solution["primal_x"]`. An invalid task raises a `ValueError` before solving; whatever happens after that is in the solution:
+
+| Field | Meaning |
+| --- | --- |
+| `status` | how the solver stopped: `converged`; `max_iterations`, with the last plan; `infeasible`; `qp_failed`, the QP solver gave up, the problem may be feasible; `numerical_failure`, a singular matrix or NaN; `no_initial_trajectory`, from IPOPT |
+| `reason` | of a failure, in the words of the solver that failed |
+| `success` | there is a plan. Otherwise all its entries are missing, and `it_data` has the last iterates |
+| `feasible` | the plan follows the nonlinear dynamics and satisfies the tightened constraints, up to `feasibility_tolerance` |
+| `dynamics_error`, `max_constraint_violation` | the largest ones of the plan |
+
+These are different things. A plan that stopped at `max_iterations` can be feasible, and a converged one infeasible, for example if its tube is larger than the goal. A feasible plan is robust for the linearised system only, so whether the robot reaches the goal is for the rollouts to tell. The runner saves an infeasible plan with a warning, and all these fields in its record.
+
+The solver works in float64. The matrices that the recursions solve with are small and well conditioned: their largest condition number is 6.4 for light-dark, 1.3 for the 4D car and 15.6 for the quadrotor.
+
+`python -m vision_sls.experiments.profiling parking-lot` measures where the time goes, before optimising anything: in the first solve, which also builds the CasADi functions and compiles with Numba; in each part of a later solve; and in one step of the closed loop, against the time step of the robot. For each part it gives the largest speedup that optimising it could bring (Amdahl's law). It takes the arguments of the experiments, so `--simulator model --perception model` leaves out the images. `--details` adds the time of each Python function (cProfile, whose `.prof` file opens with [SnakeViz](https://jiffyclub.github.io/snakeviz/)) and of the PyTorch operations (a timeline for [Perfetto](https://ui.perfetto.dev)). On an Apple GPU, the times of the operations are those of the CPU that starts them. Close other programs first: they change the shares too.
+
+`python -m vision_sls.experiments <scenario> [variant] [rollouts]` runs any experiment from any folder; `--help` lists the options, `--output` selects where the results go, `--set tolerance=1e-4` changes an option of `SolverConfig`, and `--noise-bound` plans the quadrotor with a noise bound fitted to [the images of your computer](reproduce.md#hardware-and-camera-images). The scenarios are `light-dark`, `parking-lot`, `quadrotor`, `humanoid`, `turtlebot`, `f1tenth` and `parking-lot-sdp`.
+
+An experiment can also be a YAML file, which groups what the plan and what the rollouts depend on; `expe/configs` has examples, with the solver settings of the [paper and the revised ones](reproduce.md#paper-and-revised-settings), and `ExperimentConfig.to_yaml()` writes any configuration in this form:
+
+```yaml
+scenario: parking-lot
+plan:
+  variant: ours
+  solver: {tolerance: 1.0e-4}
+rollouts:
+  count: 50
+  simulator: model
+  perception: model
+  true_model: {"E*": 2}
+```
+
+`python -m vision_sls.experiments --config expe/configs/parking-lot-sensitivity.yaml` plans it and `--simulate-only` then runs its rollouts (light-dark does both at once); options on the command line override the file, and a sweep takes it as the base of its grid.
+
+Each setting has one place. `scenarios.py` defines the problem of an experiment (model, limits, weights, horizon, starts, obstacles) and its defaults, `expe/configs` has a file for each experiment of the paper with what differs from them, and the scripts in `expe` read these files:
+
+| Experiment | File in `expe/configs` |
+| --- | --- |
+| Light-dark, 4D car and quadrotor | `paper/*.yaml`, `revised/*.yaml` (the same as the defaults) |
+| Humanoid | `humanoid.yaml` |
+| TurtleBot, the plan that ran on the robot | `turtlebot.yaml` |
+| SDP benchmarks (MOSEK) | `light-dark-sdp.yaml`, `parking-lot-sdp.yaml` |
+| F1/10 car | `f1tenth.yaml` |
+| Baseline on the F1/10 car, after Yang et al. | `robust-cbf.yaml` |
+| Learned CBF baseline | `cbf.yaml` |
+| Sensitivity to the process noise of the car | `parking-lot-sensitivity.yaml` |
+
+A setting that is unknown, given twice or contradicts the variant is an error. The record of a run (`data/*.json`) has every setting of the solver and the whole problem, also what the configuration leaves at its default. So rollouts refuse a plan that was made with other settings and tell which ones, and a sweep plans again when a default or the problem has changed in the code. A change of the algorithm itself is not noticed: use another `--output` then.
+
+The code is one package, `vision_sls`, in `src/vision_sls`. Each part has one job and meets the others through the interfaces of `interfaces.py`:
+
+| Part | Job | Knows nothing of |
+| --- | --- | --- |
+| `solver` | our method. `SCP_OF_SLS` plans for a nonlinear model, `SolverConfig` lists its options, and `tube=` selects how the tube is computed: `RiccatiTube()` (default, fast) or `MosekTube()` (SDP benchmark) | simulators, networks, figures |
+| `dyn` | dynamics and measurement models; their docstrings give the order, units and frame of the states | simulators, networks |
+| `control` | policies (controllers) for a batch of environments: `SLSPolicy` (output feedback from the plan), `TorchSLSPolicy` (the same on a GPU), `OpenLoopPolicy`, `LearnedCBFPolicy` and `RobustCBFPolicy` (baselines) | simulators, networks |
+| `simulation` | `ModelSimulator` steps a model, possibly with other coefficients than the planner's (`true_model`); `pybullet_scenes` renders the camera images, `hallway` has the LiDAR of the F1/10 car | the solver |
+| `perception` | `ModelSensor` (the model's measurement equation), `DinoPerception` (images through DINOv2 and a trained head), `LidarPerception` (LiDAR scans through a trained network), and the learned noise bounds | the solver |
+| `training` | the training of the perception networks: settings (`config.py`), datasets, losses, the loop (`loop.py`), and networks that learn latent dynamics from images | the solver, simulators |
+| `evaluation` | `Evaluator` runs the rollouts as one batch, gives each policy only what it observes, and measures success and constraint violations | which simulator, network or policy |
+| `experiments` | the problems of the paper (`scenarios.py`), the registry of components (`components.py`), the runner, sweeps and run records | |
+
+Three smaller parts have what several others share: `geometry` (Minkowski sums, rotations), `plotting` (what the figures have in common; the scripts of the figures are in `expe`) and `settings` (YAML files in which an unknown or repeated setting is an error).
+
+`expe/hardware/train_observability.py` shows how to train a perception network for another robot: choose or add its layers in `ARCHITECTURES` of `perception/networks.py`, describe the data and the optimizer in a settings file such as `expe/hardware/config/learn_model.yaml`, and pass a loss to `train_network`. A loss is any function of the network and a batch.
+
+To add a simulator, perception or controller, write a class that follows its interface and register it in `experiments/components.py`; a scenario names the defaults of its rollouts.
+
+A controller follows the `Policy` protocol: `reset(env_ids)` restarts some environments of the batch, `act(observations)` returns the inputs of all of them, `[num_envs, nu]`. It does not inherit from anything, so a PPO, diffusion or imitation policy from another library fits as it is; if it sets `device`, it gets torch tensors on that device. Its `information` declares what it `observes` at each step (`measurement`, `state` or `image`) and what it `knows` beforehand (`plan`, `model`, ...). The evaluator gives it only that, writes it in the run record, and `sweep.csv` has a column for each; a sweep warns when its policies are not given the same. The same interface does not make a comparison fair: a policy that observes the true state is not comparable with one that measures through the camera. The noise bounds were fitted on the images of one simulator through one network, and only hold for that pair.
+
+`SLSPolicy` computes all environments of a batch at once, and `TorchSLSPolicy` (`--controller sls-torch`) does the same with PyTorch, on a GPU if there is one. `expe/numerics/batched_control.py` compares them; here is the time of one step of the quadrotor's controller, all environments together, on an M1:
+
+| Environments | 1 | 10 | 100 | 1,000 | 10,000 | 100,000 |
+| --- | --- | --- | --- | --- | --- | --- |
+| NumPy, float64 | 0.01 ms | 0.01 ms | 0.02 ms | 0.12 ms | 1.6 ms | 20 ms |
+| PyTorch, CPU, float64 | 0.04 ms | 0.04 ms | 0.05 ms | 0.13 ms | 1.9 ms | 15 ms |
+| PyTorch, Apple GPU, float32 | 0.85 ms | 0.89 ms | 0.88 ms | 0.92 ms | 1.2 ms | 5.4 ms |
+
+So the GPU only pays off from about 10,000 environments, or if the measurements are already on it. The rollouts of this repository do not need it: without images, the robot and the measurement equation take nearly all of the time, on the CPU, and with images DINOv2 and the rendering do.
+
+The simulator and the perception also take all environments at once, one row each. CasADi compiles the equations of the model for that (`Model.batched_step`, `Model.batched_measurement`), so a new model has nothing to add. One step of 500 quadrotors without images takes 18 ms on an M1, against 620 ms one after the other. Images are still rendered one by one, and DINOv2 takes `DinoPerception.batch_size` of them at a time, 1 by default.
+
+`requirements.lock` has the version of every package, for Linux and macOS, and GitHub tests every pull request with them, on Linux. Two more workflows run only when started by hand, on the Actions page: the tests on macOS, and with the latest versions of the packages on Python 3.11. To update a package, or after a change of the dependencies in `pyproject.toml`, run this (`pip install uv`) and then the tests; `environment-macos.yml` must have the same versions:
+
+```
+uv pip compile pyproject.toml --all-extras --universal --python-version 3.10 --custom-compile-command "see docs/code.md" -o requirements.lock --upgrade-package casadi
+```
+
+Import from `vision_sls` (`from vision_sls.solver.SCP_OF_SLS import ...`); the old top-level paths (`from solver...`) are gone. If you installed an earlier version, run `pip uninstall safe-perception-sls` first.
+
+The rollouts can use other components and another robot than the planner's model:
+   - `--simulator model --perception model` simulates with the model's measurement equation, without images: fast, and no window
+   - `--controller open-loop` applies the nominal inputs only, `sls-torch` runs our controller in PyTorch, `cbf` is the learned CBF baseline (parking lot with images only; it makes its own plan), `robust-cbf` and `vanilla-cbf` the baseline on the F1/10 car (with `--perception lidar-state`)
+   - `--disturbance uniform` draws other disturbances: `light-dark`, `worst-cases-first`, `uniform` or `one-state-down`
+   - `--video` renders the first rollout through the scene's camera when the simulator doesn't
+   - `--true "E*=2"` multiplies a coefficient of the simulated robot, `--true dt=0.2` replaces one; the planner keeps its own. The coefficients are the model's attributes, such as `E` (process noise) of the parking lot, `kT` or `dvx` of the quadrotor, `noise` of light-dark
+
+Such rollouts have the components in their file name, so they don't replace those of the paper.
+
+A sweep runs a grid of such settings and gathers the success and violation rates in `sweep.csv`; each plan is solved once and reused by later sweeps in the same folder:
+
+```
+python -m vision_sls.experiments.sweep parking-lot --simulator model --perception model \
+    --vary "true.E*=1,2,4" --vary variant=ours,nonrobust --output sweeps/parking --jobs 4
+```
+
+A sweep varies any of these, and `set.<option>` or `true.<coefficient>`, over a grid: `--vary "true.E*=1,2,4" --vary variant=ours,nonrobust`.
+

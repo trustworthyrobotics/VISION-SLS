@@ -1,0 +1,15 @@
+# Sensitivity of the 4D car to a model error: the simulated robot has twice the process noise the planner assumes.
+# Fast, without images. Plan, then simulate:
+#   python -m vision_sls.experiments --config expe/configs/parking-lot-sensitivity.yaml
+#   python -m vision_sls.experiments --config expe/configs/parking-lot-sensitivity.yaml --simulate-only
+# For a grid of such settings, use a sweep, which does both:
+#   python -m vision_sls.experiments.sweep --config expe/configs/parking-lot-sensitivity.yaml \
+#       --vary "true.E*=1,2,4" --vary variant=ours,nonrobust --output sweeps/parking
+scenario: parking-lot
+plan:
+  variant: ours
+rollouts:
+  count: 50
+  simulator: model
+  perception: model
+  true_model: {"E*": 2}

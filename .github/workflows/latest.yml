@@ -1,0 +1,17 @@
+name: Latest packages  # by hand only, on Python 3.11 without requirements.lock: tells when a new release breaks something
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.11"}
+      - run: pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -e ".[perception,train,images,dev]"
+      - run: pip list
+      - run: pytest

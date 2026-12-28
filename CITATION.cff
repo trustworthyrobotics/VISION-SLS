@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: If you use this code, please cite the paper.
+title: VISION-SLS
+type: software
+license: MIT
+repository-code: https://github.com/trustworthyrobotics/VISION-SLS
+url: https://trustworthyrobotics.github.io/VISION-SLS/
+authors: &authors
+  - {family-names: Leeman, given-names: Antoine P.}
+  - {family-names: Zhan, given-names: Shuyu}
+  - {family-names: Zeilinger, given-names: Melanie N.}
+  - {family-names: Chou, given-names: Glen}
+preferred-citation:
+  type: conference-paper
+  title: "VISION-SLS: Safe Perception-Based Control from Learned Visual Representations via System Level Synthesis"
+  authors: *authors
+  collection-title: "Robotics: Science and Systems (RSS)"
+  conference: {name: "Robotics: Science and Systems (RSS)"}
+  year: 2026
+  url: https://arxiv.org/abs/2604.24894
+  notes: "Extended version: arXiv:2604.24894"

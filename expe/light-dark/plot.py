@@ -1,143 +1,81 @@
-from matplotlib import pyplot as plt
-import matplotlib.patches as patch
-from matplotlib.patches import Patch, Circle, Rectangle
-from matplotlib.lines import Line2D
+"""Fig. 3: the light-dark domain, and the solve time and tube cost for longer horizons."""
+
+import json
+from pathlib import Path
+from typing import Any
+
 import numpy as np
-import os
-from PIL import Image, ImageDraw
+from matplotlib import pyplot as plt
+from matplotlib.patches import Patch, Rectangle
 
-from dyn.light_dark_of import LightDark_OF
+from vision_sls.dyn.light_dark_of import LightDark_OF
+from vision_sls.plotting.figures import letter, parser_for, save, use_paper_style
+from vision_sls.plotting.plans import DrawnPlan, DrawnRollouts, draw_boxes, draw_paths
 
-m = LightDark_OF()
-base_path = os.path.dirname(__file__)
+# horizon: seconds and tube cost, as measured for the paper
+OURS = {20: (1.129, 659.612), 30: (4.325, 795.324), 40: (6.036, 930.345), 50: (7.219, 1065.365), 60: (9.309, 1200.385)}
+MOSEK = {20: (51.966, 659.602), 30: (129.04, 795.317), 40: (247.346, 930.337), 50: (429.482, 1065.355), 60: (726.721, 1200.375)}
 
-scp_solution = np.load(os.path.join(base_path, "data/light-dark.npz"))
-X_fast = scp_solution['nominal_traj']
-X_fast_no_info_gather = scp_solution['initial_traj']
-backoff = scp_solution["backoff_x"]
-backoff_no_info_gather = scp_solution["initial_backoff_x"]
 
-rollout_data = np.load(os.path.join(base_path, "data/rollout.npz"))
-rollout_states = rollout_data["rollout_states"]
-feedback_error = rollout_data["feedback_error"]
-feedback_error_terminal = rollout_data["feedback_error_terminal"]
-openloop_error = rollout_data["openloop_error"]
-openloop_error_terminal = rollout_data["openloop_error_terminal"]
-# print("feedback error: {:.3f}, {:.3f}".format(feedback_error, feedback_error_terminal))
-# print("openloop error: {:.3f}, {:.3f}".format(openloop_error, openloop_error_terminal))
+def load_scaling(path: Path) -> tuple[dict, dict]:
+    """From data/scaling.json of measure_scaling.py, the horizons that both solvers have solved."""
+    measured = json.loads(path.read_text())
+    horizons = sorted(set(measured["riccati"]) & set(measured["mosek"]), key=int)
+    ours, mosek = ({int(N): (measured[solver][N]["seconds"], measured[solver][N]["tube_cost"]) for N in horizons}
+                   for solver in ("riccati", "mosek"))
+    return ours, mosek
 
-plt.rcParams.update({
-    "text.usetex": True,
-    "font.family": "serif",
-    "figure.dpi": 300,
-    "axes.labelsize": 13
-})
 
-fig, ax = plt.subplots(1, 1, figsize=(8, 8))
-# ----------------------------------------------------------------------
+def draw_scaling(ax_time: Any, ax_cost: Any, ours: dict, mosek: dict) -> None:
+    horizons = list(ours)
+    reference = np.array([cost for _, cost in mosek.values()])
+    for results, name, color, style in ((ours, "Double\nRiccati (ours)", "green", "-"), (mosek, "MOSEK", "blue", "--")):
+        seconds, costs = np.array(list(results.values())).T
+        ax_time.semilogy(horizons, seconds, color=color)
+        ax_cost.plot(horizons, (costs - reference.min()) / reference.max(), color=color, linestyle=style, label=name)
+    ax_time.set(xlabel="Horizon", ylabel="Log Runtime (s)")
+    ax_cost.set(xlabel="Horizon", ylabel="Normalized\nTube Cost")
+    ax_cost.legend(loc="lower right", handlelength=1.1, handletextpad=0.4, labelspacing=0.2, borderaxespad=0.3)
 
-# Disturbance map
-cf = m.plot_disturbance_map(ax)
-cbar = fig.colorbar(cf, ax=ax, shrink=0.35, aspect=30, pad=0.02)
-cbar.set_label(r"Uncertainty $e_\beta(x)$", rotation=270, labelpad=16, fontsize=14)
 
-xmin = -2.
-xmax = 4.
-ymin = -0.5
-ymax = 2.5
-ax.set_xlim(xmin, xmax)
-ax.set_ylim(ymin, ymax)
+def draw_plans(ax: Any, ax_colorbar: Any, ours: DrawnPlan, ce: DrawnPlan, rollouts: DrawnRollouts) -> None:
+    model = LightDark_OF()
+    colorbar = ax.figure.colorbar(model.plot_disturbance_map(ax), cax=ax_colorbar)
+    colorbar.set_label("Uncertainty $F(x)$", rotation=270, labelpad=16, fontsize=14)
+    for plan, color in ((ce, "tab:blue"), (ours, "tab:green")):
+        draw_boxes(ax, plan.states[:2], plan.tube[:2], color=color, alpha=0.5, zorder=1)
+    (line_ce,) = ax.plot(*ce.states[:2], color="blue", linewidth=1)
+    (line_ours,) = ax.plot(*ours.states[:2], color="green", linewidth=1)
+    line_rollout = draw_paths(ax, rollouts.closed_loop, color="green", linestyle="--", linewidth=0.25)
+    ax.add_patch(Rectangle(tuple(model.x_f_min[:2]), *(model.x_f_max - model.x_f_min)[:2], fill=False, edgecolor="black"))
+    ax.legend(
+        [line_ours, line_rollout, line_ce, Patch(color="tab:green", alpha=0.5), Patch(color="tab:blue", alpha=0.5),
+         Patch(fill=False, edgecolor="black")],
+        ["Optimal reference", "Closed-loop rollouts", "CE reference", f"Optimal tube (Cost = {ours.cost_label})",
+         f"CE: post-hoc tube (Cost = {ce.cost_label})", "Terminal constraint"],
+        loc="upper right", framealpha=0.9, handlelength=1.6, handletextpad=0.6, labelspacing=0.2, borderaxespad=0.2)
+    ax.set(xlim=(-2, 4), ylim=(-0.5, 2.5), xlabel="Position $p_x$ [m]", ylabel="Position $p_y$ [m]", aspect="equal")
+    ax.grid(True, alpha=0.4)
 
-# baseline: no information gathering
-tube_color_no_info_gather = "tab:blue"  # pick a distinct color
-tube_handles_no_info_gather = []
 
-for i in range(X_fast_no_info_gather.shape[1]):
-    ret = m.plot_tube_as_rectangle(backoff_no_info_gather[i, :], X_fast_no_info_gather[:, i], ax=ax)
-    # get handle and style it
-    h = ret if isinstance(ret, patch.Patch) else ax.patches[-1]
-    h.set_facecolor(tube_color_no_info_gather)
-    h.set_edgecolor(tube_color_no_info_gather)
-    h.set_alpha(0.5)
-    h.set_zorder(1)  # behind trajectories so lines stay visible
-    tube_handles_no_info_gather.append(h)
+def main() -> None:
+    parser = parser_for(__doc__)
+    parser.add_argument("--measured", type=Path, metavar="FILE",
+                        help="data/scaling.json of measure_scaling.py, instead of the values of the paper")
+    args = parser.parse_args()
+    use_paper_style(axes_labelsize=13)
 
-no_info_gather_line, = ax.plot(X_fast_no_info_gather[0, :], X_fast_no_info_gather[1, :], 'b-', linewidth=1, label='CE trajectory')
+    fig = plt.figure(figsize=(7.4, 5))
+    ax_time, ax_cost = fig.add_axes((0.07, 0.79, 0.4, 0.2)), fig.add_axes((0.57, 0.79, 0.4, 0.2))
+    ax_plan, ax_colorbar = fig.add_axes((0.09, 0.1, 0.8, 0.6)), fig.add_axes((0.91, 0.125, 0.012, 0.55))
+    draw_scaling(ax_time, ax_cost, *(load_scaling(args.measured) if args.measured else (OURS, MOSEK)))
+    draw_plans(ax_plan, ax_colorbar, DrawnPlan.load("data/light-dark.npz"), DrawnPlan.load("data/light-dark_CE_0.npz"),
+               DrawnRollouts.load("data/rollout.npz"))
+    letter(ax_time, "a", 0.02, 0.95, size=18)
+    letter(ax_cost, "b", 0.02, 0.95, size=18)
+    letter(ax_plan, "c", 0.02, 0.96, "white", size=18)
+    save(fig, "imgs/light_dark.png", args.pdf, bbox_inches="tight")
 
-# optimal trajectory
-# Tubes (different colors)
-tube_color_nominal = "tab:green"
 
-tube_handles_nominal = []
-tube_handles_initial = []
-
-for i in range(X_fast.shape[1]):
-    # nominal tube rectangle
-    ret = m.plot_tube_as_rectangle(backoff[i, :], X_fast[:, i], ax=ax)
-    # get handle and recolor
-    try:
-        h = ret if isinstance(ret, patch.Patch) else ax.patches[-1]
-    except Exception:
-        h = ax.patches[-1]
-    h.set_facecolor(tube_color_nominal)
-    h.set_edgecolor(tube_color_nominal)
-    h.set_alpha(0.5)
-    tube_handles_nominal.append(h)
-
-nominal_line, = ax.plot(X_fast[0, :], X_fast[1, :], 'g-', linewidth=1, label='Optimal trajectory')
-for i in range(rollout_states.shape[0]):
-    rollout_line, = ax.plot(rollout_states[i, 0, :], rollout_states[i, 1, :], 'g--', linewidth=0.25, label='Rollout')
-
-x_min_f = m.x_f_min
-x_max_f = m.x_f_max
-ax.add_patch(Rectangle(
-    (x_min_f[0], x_min_f[1]),
-    x_max_f[0] - x_min_f[0],
-    x_max_f[1] - x_min_f[1],
-    fill=False,
-    edgecolor='k',
-    linewidth=1.,
-    label='Terminal constraint'
-))
-
-# Build a clean legend (with proxies to avoid clutter)
-# Legend handles (now real Line2D objects)
-handles = [
-    nominal_line,
-    rollout_line,
-    no_info_gather_line,
-    Patch(facecolor=tube_color_nominal, edgecolor=tube_color_nominal, alpha=0.5),
-    Patch(facecolor=tube_color_no_info_gather, edgecolor=tube_color_no_info_gather, alpha=0.5),
-    Patch(fill=False, edgecolor='k'),
-]
-labels = ["Optimal reference",
-          "Closed-loop rollouts",
-          "CE reference",
-          "Optimal tube (Cost = 660)",
-          "CE: post-hoc tube (Cost = 832)",
-          "Terminal constraint",
-]
-
-# Put the legend INSIDE the axes (coords in axes units), so it never exceeds the plot box
-leg = ax.legend(
-    handles, labels,
-    loc="upper right",  # corner of the legend box
-    # bbox_to_anchor=(0.98, 0.98),  # place inside the axes
-    # bbox_transform=ax.transAxes,  # interpret anchor in axes coords
-    frameon=True, fancybox=True, framealpha=0.9,
-    ncol=1,
-    handlelength=1.6, handletextpad=0.6, labelspacing=0.2, borderaxespad=0.2
-)
-leg.get_frame().set_linewidth(0.8)
-
-ax.set_xlabel("Position $p_x$ [m]")
-ax.set_ylabel("Position $p_y$ [m]")
-ax.grid(True, alpha=0.4)
-ax.set_aspect('equal', adjustable='box')
-
-plt.tight_layout()
-
-# file_path = "imgs/light_dark.pdf"
-# plt.savefig(file_path, format="pdf", dpi=300, bbox_inches='tight')
-file_path = "imgs/light_dark.png"
-plt.savefig(file_path, format="png", dpi=300, bbox_inches='tight')
+if __name__ == "__main__":
+    main()

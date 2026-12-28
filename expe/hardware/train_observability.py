@@ -1,76 +1,58 @@
-import torch.autograd.functional
-from torch.func import jacrev
-from omegaconf import DictConfig, OmegaConf
-from perception_utils.losses import *
-from perception_utils.networks import *
-from perception_utils.datasets import *
-from perception_utils.utils import *
-from perception_utils.train import train_network
-# import hydra
-import os
+"""Train the perception network of the TurtleBot on the DINOv2 features of its images, and its measurement matrix C with it.
 
-base_path = os.path.dirname(__file__)
-# mass, grav, length, damp = 1., 9.81, 5., 0.1
-# mgl = mass * grav / length
-# nx, nu, ny = 4, 2, 3
-def dyn_x(x):
-    return torch.hstack([x[:,3:4] * torch.cos(x[:,2:3]),
-                      x[:,3:4] * torch.sin(x[:,2:3]),
-                      x[:,4:5]])
+    python train_observability.py
+    python train_observability.py --config config/learn_model.yaml --epochs 200
 
-def loss_gramian(net, x):
-    Ls = []
-    Os = []
-    C_norm = net.C / net.C.norm(dim=1, keepdim=True)
-    O1 = C_norm[None,:].repeat(x.shape[0], 1, 1)
-    def O2_func(x):
-        return (O1 @ dyn_x(x)[:,:,None]).reshape(x.shape[0], -1)
+The settings are explained in the configuration file, whose files are relative to this folder. The weights with the lowest
+loss on the training data and on the validation data are saved, not those of the last epoch.
+"""
 
-    # O2 = torch.einsum("bibj->bij", torch.autograd.functional.jacobian(O2_func, x))
-    O2 = torch.einsum("bibj->bij", jacrev(O2_func)(x))
+import argparse
+from collections.abc import Sequence
+from dataclasses import replace
+from pathlib import Path
 
-    def O3_func(x):
-        return (O2 @ dyn_x(x)[:,:,None]).reshape(x.shape[0], -1)
-    # O3 = torch.einsum("bibj->bij", torch.autograd.functional.jacobian(O3_func, x))
-    O3 = torch.einsum("bibj->bij", jacrev(O3_func)(x))
+import torch
+from torch.utils.data import TensorDataset
 
-    O_gram = torch.cat([O1, O2, O3], dim=1)
-    U, S, Vh = torch.linalg.svd(O_gram, full_matrices=True)
-    loss_gram = -(S.abs().min(dim=1)[0].clamp(max=1.)).mean()
+from vision_sls.perception.networks import MeasurementHead
+from vision_sls.training.config import TrainingConfig
+from vision_sls.training.datasets import feature_dataset
+from vision_sls.training.loop import History, train_network
+from vision_sls.training.observability import MeasurementLoss
 
-    return loss_gram
+HERE = Path(__file__).resolve().parent
 
-def loss_uni(net, z_dino, x, params=None, epoch=None):
-    y_red_pred = net(z_dino)
-    # y_red_pred = y_red_pred / y_red_pred.norm(dim = 1, keepdim = True)
-    # loss_gramian_val = loss_gramian(net, x)
-    C_norm = net.C / net.C.norm(dim=1, keepdim=True)
-    loss = ((C_norm @ x.T).T - y_red_pred).norm(dim = 1).mean() #+ loss_gramian_val + 0.00*torch.norm(C_norm, p=1)
 
-    return loss
+def in_folder(file: str | None) -> str | None:
+    return None if file is None else str(HERE / file)
 
-def main():
-    params = OmegaConf.load("config/learn_model.yaml")
-    if torch.has_cuda and params.device == 'cuda':
-        device = torch.device('cuda')
-    else:
-        device = torch.device('cpu')
-    # load dataset
-    data = CustomDataset(os.path.join(base_path, params.dataset.load_filename),
-                         None,#os.path.join(base_path, params.dataset.load_dino_filename),
-                         device, params.model.z_dim)
-    # data.data_x = torch.hstack([data.data_x, torch.randn(data.data_x.shape[0], 1).to(data.data_x.device)])
-    
-    data.data_x = data.data_x.to(device).float()
-    data.data_z = data.data_z.to(device).float()
-    # generate model
-    model = SupervisedDinoObservability(params.model).to(device)
-    # checkpoint = torch.load(os.path.join(base_path, params.train.load_ckpt), map_location=device)
-    # model.load_state_dict(checkpoint)
-    # define loss function
-    loss_fn = loss_uni
-    # run train loop
-    train_network(model, loss_fn, data, params)
 
-if __name__ == '__main__':
+def train(config: TrainingConfig) -> History:
+    torch.manual_seed(config.seed)
+    device, settings = config.torch_device(), config.train
+    data = feature_dataset(HERE / config.dataset.load_filename, states=config.model.x_dim)
+    data = TensorDataset(*(tensor.to(device) for tensor in data.tensors))
+    head = MeasurementHead(config.model, "turtlebot").to(device)
+    if settings.warm_start and settings.load_ckpt is not None:
+        head.load(HERE / settings.load_ckpt, device)
+    settings = replace(settings, save_ckpt_train=in_folder(settings.save_ckpt_train),
+                       save_ckpt_val=in_folder(settings.save_ckpt_val))
+    return train_network(head, MeasurementLoss(config.losses), data, settings, config.dataset.split, config.to_dict())
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--config", type=Path, default=HERE / "config/learn_model.yaml")
+    parser.add_argument("--epochs", type=int, help="instead of those of the configuration")
+    args = parser.parse_args(argv)
+    config = TrainingConfig.load(args.config)
+    if args.epochs is not None:
+        config = replace(config, train=replace(config.train, epochs=args.epochs))
+    history = train(config)
+    print(f"lowest loss: {history.train.min():.4f} on the training data, {history.validation.min():.4f} on the validation data")
+    print(f"weights: {config.train.save_ckpt_train}, {config.train.save_ckpt_val}")
+
+
+if __name__ == "__main__":
     main()

@@ -1,0 +1,8 @@
+# Light-dark with the tube as one SDP, the benchmark. Needs a MOSEK licence.
+#   python -m vision_sls.experiments --config expe/configs/light-dark-sdp.yaml --output results/sdp
+scenario: light-dark
+plan:
+  solver: {tube: mosek, parallel: false}
+rollouts:
+  count: 10
+  disturbance: uniform

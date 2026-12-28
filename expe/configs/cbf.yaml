@@ -1,0 +1,5 @@
+# The learned CBF baseline on the 4D car. It observes the state and renders images itself, so it needs no measurements.
+scenario: parking-lot
+rollouts:
+  controller: cbf
+  perception: model

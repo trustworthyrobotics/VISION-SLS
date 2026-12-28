@@ -1,0 +1,18 @@
+# The 4D car, with the solver settings of the paper. Plan, then simulate through PyBullet and DINOv2:
+#   python -m vision_sls.experiments --config expe/configs/paper/parking-lot.yaml --output results/paper
+#   python -m vision_sls.experiments --config expe/configs/paper/parking-lot.yaml --output results/paper --simulate-only
+scenario: parking-lot
+plan:
+  variant: ours  # or CE, nonrobust, nonrobust-CE
+  index: 0  # start, 0 to 14
+  solver:
+    delayed_process_noise: false  # process noise in the tube: at the state that it leads to
+    delayed_noise: false  # sensor noise in the gradient of the tube cost: at the same step
+    convex_tube_cost: false  # Hessian of the tube cost: as it is
+    qp_solver: osqp
+    max_iterations: 20
+    accept_unconverged: true  # at max_iterations: use the last plan
+    H_reg_coef: 4.0  # regularization of the steps
+rollouts:
+  count: 50
+  seed: 42
