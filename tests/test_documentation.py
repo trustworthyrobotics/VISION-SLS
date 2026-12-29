@@ -9,7 +9,7 @@ import pytest
 import yaml
 from packaging.requirements import Requirement
 
-from vision_sls.experiments import compare, components, profiling, sweep
+from vision_sls.experiments import compare, profiling, sweep
 from vision_sls.experiments.runner import PlanningError, parse
 from vision_sls.perception.bounds import DATA
 
@@ -40,7 +40,6 @@ def test_command_is_accepted(command, tmp_path, monkeypatch):
 
     monkeypatch.chdir(ROOT)
     monkeypatch.setattr(sweep, "plan", no_plan)
-    monkeypatch.setattr(components, "OWN_PLAN", {})  # else the sweep simulates the controllers that need no plan
     module, *arguments = command
     if "--noise-bound" in arguments:  # the file that train_head.py makes, here with the bound of the paper
         place = arguments.index("--noise-bound") + 1
@@ -58,15 +57,22 @@ def test_command_is_accepted(command, tmp_path, monkeypatch):
         parse(arguments)
 
 
-def test_scripts_exist():
-    rows = [line for line in (ROOT / "docs/reproduce.md").read_text().splitlines() if line.startswith("|") and "`expe/" in line]
-    assert len(rows) >= 6
-    for row in rows:
-        folder = re.search(r"`(expe/[^`]+)`", row).group(1)
-        scripts = re.findall(r"python ([\w]+\.py)", row)
-        assert scripts, row
-        for script in scripts:
-            assert (ROOT / folder / script).is_file(), f"{folder}/{script}"
+def test_commands_run_from_the_root():
+    """No command needs another folder, and the scripts and files that it names exist."""
+    text = "".join(page.read_text() for page in PAGES)
+    usage = "".join(path.read_text() for pattern in ("*.py", "*.yaml") for path in (ROOT / "expe").rglob(pattern))
+    assert "cd expe" not in text + usage
+    scripts = set(re.findall(r"python ([\w/-]+\.py)", text + usage)) - {"generate_ddyn.py", "my_controller.py"}
+    # the first runs in an environment of its own, the second is the example of docs/code.md: see test_contracts.py
+    files = set(re.findall(r"--config (expe/[\w/-]+\.yaml)", text + usage))
+    assert len(scripts) > 10 and len(files) > 10
+    assert not [name for name in scripts | files if not (ROOT / name).is_file()]
+
+
+def test_experiments_have_one_entry_point():
+    """No script in expe wraps the command that runs the experiments, python -m vision_sls.experiments."""
+    for script in (ROOT / "expe").rglob("*.py"):
+        assert not re.search(r"from vision_sls\.experiments(\.runner)? import .*\bmain\b", script.read_text()), script
 
 
 def locked(platform):

@@ -1,7 +1,7 @@
 """Train the perception network of the TurtleBot on the DINOv2 features of its images, and its measurement matrix C with it.
 
-    python train_observability.py
-    python train_observability.py --config config/learn_model.yaml --epochs 200
+    python expe/hardware/train_observability.py
+    python expe/hardware/train_observability.py --config expe/hardware/config/learn_model.yaml --epochs 200
 
 The settings are explained in the configuration file, whose files are relative to this folder. The weights with the lowest
 loss on the training data and on the validation data are saved, not those of the last epoch.

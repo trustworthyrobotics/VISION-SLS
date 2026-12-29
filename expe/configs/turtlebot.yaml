@@ -1,5 +1,5 @@
 # The plan that ran on the TurtleBot. The robot follows it: see the ROS 2 repository.
-#   python -m vision_sls.experiments --config expe/configs/turtlebot.yaml
+#   python -m vision_sls.experiments --config expe/configs/turtlebot.yaml --output results/turtlebot
 scenario: turtlebot
 plan:
   variant: CE

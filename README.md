@@ -51,33 +51,36 @@ pytest -m "not regression"         # a minute
 
 ## Quick start
 
-From the root of the repository:
+Every experiment runs with the same command, from the root of the repository. An experiment file names the robot, the controller, the simulator and the perception:
 
 ```
 # Light-dark: plan, then 50 rollouts, in seconds
-python -m vision_sls.experiments light-dark
+python -m vision_sls.experiments light-dark --output results/light-dark
 
-# The 4D car, simulated with twice the process noise it was planned for: plan, then simulate
-python -m vision_sls.experiments --config expe/configs/parking-lot-sensitivity.yaml
-python -m vision_sls.experiments --config expe/configs/parking-lot-sensitivity.yaml --simulate-only
+# The 4D car through the PyBullet camera and DINOv2: plan, then 10 rollouts
+# (opens a window; the rates need matching hardware, see above)
+python -m vision_sls.experiments --config expe/configs/revised/parking-lot.yaml --output results/parking-lot
+python -m vision_sls.experiments --config expe/configs/revised/parking-lot.yaml --output results/parking-lot --simulate-only --rollouts 10
 
-# The 4D car through the camera and DINOv2 (opens a PyBullet window; the rates need matching hardware, see above)
-(cd expe/parking_lot && python main_parking_lot.py && python run_parking_lot_dino.py ours 10)
+# The same plan without images: another simulator and perception, nothing else changes
+python -m vision_sls.experiments --config expe/configs/revised/parking-lot.yaml --output results/parking-lot --simulate-only --simulator model --perception model
 ```
 
-Each run writes its plan, its rollouts and a record of its configuration in `data/`.
+Each run writes its plan, its rollouts and a record of its configuration in `data/` of the output folder.
 
 ## Compare your own method
 
 Compare perception-based output-feedback controllers on the same task, under the same noise:
 
-| To add | Write | Register it in |
+| To add | Write | Add an entry to |
 | --- | --- | --- |
-| Robot: dynamics, measurement equation, limits, noise | a `Model` in `src/vision_sls/dyn`, such as `light_dark_of.py` | |
-| Experiment: start, goal, horizon, costs, obstacles | a `Scenario` in `src/vision_sls/experiments/scenarios.py` | `SCENARIOS`, same file |
-| Controller | a class in `src/vision_sls/control` with `information` (what it observes and knows), `reset(env_ids)` and `act(observations)` | `CONTROLLERS` in `src/vision_sls/experiments/components.py`; `OWN_PLAN` too if it does not follow our plan |
-| Simulator | a class in `src/vision_sls/simulation` | `SIMULATORS` in `components.py` |
-| Perception | a class in `src/vision_sls/perception` | `PERCEPTIONS` in `components.py` |
+| Robot: dynamics, measurement equation, limits, noise | a `Model` that declares the unit and frame of its `states` and `inputs`, such as `src/vision_sls/dyn/light_dark_of.py` | |
+| Experiment: start, goal, horizon, costs, obstacles | a function that returns a `Scenario`, such as `light_dark` in `src/vision_sls/experiments/scenarios.py` | `SCENARIOS`, same file |
+| Controller | a class with `information` (what it observes and knows), `reset(env_ids)` and `act(observations)` | `CONTROLLERS` in `src/vision_sls/experiments/components.py` |
+| Simulator | a class with `initial_state`, `step`, `observe` and `close` | `SIMULATORS`, same file |
+| Perception | a class with `measure(observations, noise)` | `PERCEPTIONS`, same file |
+
+The entry can also be in a script of your own, so that this repository stays unchanged. [The code](docs/code.md) has a complete example. Components that do not fit together, or not to the robot, are an [error before planning](docs/code.md#contracts-between-the-components).
 
 A sweep then runs the controllers side by side and writes the success and violation rates of each in `sweep.csv`, here for ours and the plan without feedback:
 

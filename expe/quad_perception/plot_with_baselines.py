@@ -70,9 +70,10 @@ def main() -> None:
     args = parser_for(__doc__).parse_args()
     use_paper_style(font_size=12, axes_labelsize=14, legend_fontsize=15)
     obstacles = [SCENARIOS["quadrotor"](0).obstacles[i] for i in NEAR]
-    plans = {variant: DrawnPlan.load(f"data/quad10d_perception_{name}.npz")
+    data = args.results / "data"
+    plans = {variant: DrawnPlan.load(data / f"quad10d_perception_{name}.npz")
              for variant, name in (("CE", "CE_0"), ("ours", "0"), ("nonrobust", "nonrobust_0"))}
-    rollouts = {"ours": DrawnRollouts.load("data/rollout_0.npz"), "nonrobust": DrawnRollouts.load("data/rollout_nonrobust_0.npz")}
+    rollouts = {"ours": DrawnRollouts.load(data / "rollout_0.npz"), "nonrobust": DrawnRollouts.load(data / "rollout_nonrobust_0.npz")}
 
     fig = plt.figure(figsize=SIZE / 72)
 
@@ -98,14 +99,14 @@ def main() -> None:
 
     for i, step in enumerate(STEPS):  # (c)
         ax = add_axes(1 + 105 * i, 1.5, 100, 100)
-        ax.imshow(plt.imread(f"video_frames/frame_{step:03d}.png"))
+        ax.imshow(plt.imread(args.results / f"video_frames/frame_{step:03d}.png"))
         ax.text(0.5, 0.97, f"$t={step}$", transform=ax.transAxes, fontsize=25, color="white", ha="center", va="top")
         ax.axis("off")
     page = add_axes(0, 0, *SIZE)
     page.axis("off")
     for name, x, y, color in (("a", 0.008, 0.32, "black"), ("b", 0.632, 0.32, "black"), ("c", 0.001, 0.095, "white")):
         letter(page, name, x, y, color, size=33)
-    save(fig, "imgs/quad_perception.png", args.pdf)
+    save(fig, args.results / "imgs/quad_perception.png", args.pdf)
 
 
 if __name__ == "__main__":

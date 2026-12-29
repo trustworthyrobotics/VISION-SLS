@@ -9,6 +9,7 @@ import pytest
 
 from vision_sls.control.robust_cbf import RobustCBFPolicy
 from vision_sls.experiments import ExperimentConfig, components, main
+from vision_sls.experiments.record import file_hash
 from vision_sls.experiments.scenarios import make_scenario
 from vision_sls.interfaces import Policy
 from vision_sls.simulation.hallway import HallwayLidar
@@ -37,10 +38,10 @@ def test_without_margin_it_stops_at_the_wall():
 
 def test_walls_and_speed_are_those_of_the_model():
     scenario = make_scenario(ExperimentConfig("f1tenth"))
-    policy = components.CONTROLLERS["robust-cbf"](scenario, None, 1, None)
+    policy = components.CONTROLLERS["robust-cbf"].make(scenario, None, 1, None)
     assert policy.walls == (-0.75, 0.75) and policy.margin == 0.35
     np.testing.assert_array_equal(policy.max_speed, [1, 1])
-    assert components.CONTROLLERS["vanilla-cbf"](scenario, None, 1, None).margin == 0
+    assert components.CONTROLLERS["vanilla-cbf"].make(scenario, None, 1, None).margin == 0
 
 
 @pytest.mark.parametrize(("controller", "safe"), [("robust-cbf", True), ("vanilla-cbf", False)])
@@ -50,6 +51,7 @@ def test_only_the_margin_keeps_the_car_off_the_wall(controller, safe, tmp_path):
     record, = (json.loads(file.read_text()) for file in (tmp_path / "data").glob("rollout*.json"))
     assert record["violation_rate"] == (0 if safe else 1)
     assert record["policy"] == {"observes": ["measurement"], "knows": ["model"]}
+    assert record["plan_sha256"] == file_hash(tmp_path / "data/f1tenth_0_straight.npz")
 
 
 def test_most_position_errors_are_far_below_the_margin():
@@ -61,12 +63,14 @@ def test_most_position_errors_are_far_below_the_margin():
     assert np.quantile(error, 0.75) < 0.1 and np.mean(error < 0.35) > 0.99
 
 
-@pytest.mark.parametrize("choice", [{"controller": "robust-cbf"}, {"perception": "lidar-state"},
-                                    {"scenario": "parking-lot", "controller": "robust-cbf"},
-                                    {"scenario": "light-dark", "controller": "robust-cbf", "perception": "lidar-state"}])
-def test_other_combinations_are_rejected(choice):
+@pytest.mark.parametrize(("choice", "message"), [
+    ({"controller": "robust-cbf"}, "robust-cbf needs measurements of the state, but the perception lidar measures the output"),
+    ({"perception": "lidar-state"}, "sls needs measurements of the output, but the perception lidar-state measures the state"),
+    ({"scenario": "parking-lot", "controller": "robust-cbf"}, "parking-lot has no controller 'robust-cbf'"),
+    ({"scenario": "light-dark", "perception": "lidar-state"}, "light-dark has no perception 'lidar-state'")])
+def test_other_combinations_are_rejected(choice, message):
     config = ExperimentConfig(**{"scenario": "f1tenth", **choice})
-    with pytest.raises(ValueError, match="lidar-state"):
+    with pytest.raises(ValueError, match=message):
         components.resolve(make_scenario(config), config)
 
 

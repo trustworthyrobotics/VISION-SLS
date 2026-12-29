@@ -9,10 +9,24 @@ from typing import Any
 
 import numpy as np
 
+from vision_sls.contracts import ANY_ROBOT, RobotNeeds, coordinates, one_of
 from vision_sls.evaluation import Disturbance, Sampler, unit
 from vision_sls.experiments.config import VARIANTS, ExperimentConfig
+from vision_sls.interfaces import SENSED, Sensed
 from vision_sls.solver.config import SolverConfig
 from vision_sls.solver.SCP_OF_SLS import SCP_OF_SLS
+
+
+@dataclass(frozen=True)
+class Camera:
+    """The sensor of a scene: what it gives at a state, and which entries of the state it reads."""
+
+    make: Callable[..., Any]  # from the assets folder (or None), a function of the state
+    needs: RobotNeeds = ANY_ROBOT  # with the frame in which the scene was built
+    gives: Sensed = "image"
+
+    def __post_init__(self) -> None:
+        one_of("sensor", self.gives, SENSED)
 
 
 @dataclass(frozen=True)
@@ -39,7 +53,7 @@ class Scenario:
     simulator: str = "model"
     perception: str = "model"
     assets: str | None = None  # folder in expe with the scene and network files
-    camera: Callable[..., Any] | None = None  # from the assets folder (or None), renders the image at a state
+    camera: Camera | None = None
     network: Callable[..., Any] | None = None  # from the assets, the planner's model and maybe a checkpoint, a perception
     state_network: Callable[[Path], Any] | None = None  # from the assets, a perception that measures the state itself
     noise_bound: Callable[[Path], Any] | None = None  # from a file, a noise bound that the model can take instead of its own
@@ -59,7 +73,7 @@ class Scenario:
         return SCP_OF_SLS(self.N, self.Q, self.R, self.model, self.Qf, Q_reg * states, R_reg * inputs, Q_reg_f * states,
                           obstacles=self.obstacles, config=self.solver_config(config))
 
-    def file_names(self, config: ExperimentConfig) -> tuple[str, str]:
+    def file_names(self, config: ExperimentConfig, planner: str = "sls") -> tuple[str, str]:
         """Plan and rollouts, without extension. Rollouts with other components or coefficients than the default
         ones have them in their name, and do not replace those of the paper."""
         if self.default_names and config.variant == "ours" and config.index == 0:
@@ -69,6 +83,8 @@ class Scenario:
             plan, rollouts = f"{self.plan_name}_{run}", f"rollout_{run}"
         if config.noise_bound:  # another plan than with the bound of the paper
             plan, rollouts = (f"{name}_{Path(config.noise_bound).stem}" for name in (plan, rollouts))
+        if planner != "sls":
+            plan = f"{plan}_{planner}"
         chosen = ((config.controller, "sls"), (config.simulator, self.simulator), (config.perception, self.perception),
                   (config.disturbance, None))
         parts = [name for name, default in chosen if name is not None and name != default]
@@ -159,6 +175,9 @@ def parking_camera(assets: Path) -> Any:
     return ParkingLotCamera(assets, PARKING_OFFSET)
 
 
+PARKING_CAMERA = Camera(parking_camera, RobotNeeds(coordinates("parking lot", x="m", y="m", heading="rad")))
+
+
 def parking_network(assets: Path, model: Any, checkpoint: Path | None = None) -> Any:
     from vision_sls.perception.dino import DinoPerception
 
@@ -190,7 +209,7 @@ def parking_lot(index: int = 0) -> Scenario:
                     Qf=np.diag([100.0, 100.0, 0.0, 10.0]), regularization=(1e5, 1e5, 3e6),
                     x0=np.array([x, y, heading, 0.0]), xG=np.array([*target, 0.0, 0.0]), obstacles=obstacles,
                     solver={"H_reg_coef": 1.0}, sample=sample_worst_cases_first, plan_name="unicycle_of_perception",
-                    simulator="pybullet", perception="dino", assets="parking_lot", camera=parking_camera,
+                    simulator="pybullet", perception="dino", assets="parking_lot", camera=PARKING_CAMERA,
                     network=parking_network,
                     cbf_planner={"Q": np.diag([10.0, 10.0, 0.0, 0.5]), "R": np.eye(m.nu),
                                  "Qf": np.diag([10.0, 10.0, 0.0, 5.0]), "guess": -PARKING_OFFSET})
@@ -269,6 +288,10 @@ def quadrotor_camera(assets: Path) -> Any:
     return QuadrotorCamera(assets)
 
 
+QUADROTOR_CAMERA = Camera(quadrotor_camera, RobotNeeds(coordinates(
+    "world", x="m", y="m", z="m", vx="m/s", vy="m/s", vz="m/s", theta_x="rad", theta_y="rad")))
+
+
 def quadrotor_network(assets: Path, model: Any, checkpoint: Path | None = None) -> Any:
     from vision_sls.perception.dino import DinoPerception
 
@@ -292,7 +315,7 @@ def quadrotor(index: int = 0) -> Scenario:
                     x0=np.array(QUADROTOR_STARTS[index]), xG=np.array(QUADROTOR_GOALS[index]),
                     obstacles=tuple((np.array(center), 0.2) for center in centers), solver={"H_reg_coef": 1e-6},
                     position_dims=3, sample=sample_worst_cases_first, plan_name="quad10d_perception",
-                    simulator="pybullet", perception="dino", assets="quad_perception", camera=quadrotor_camera,
+                    simulator="pybullet", perception="dino", assets="quad_perception", camera=QUADROTOR_CAMERA,
                     network=quadrotor_network, noise_bound=quadrotor_noise_bound)
 
 
@@ -339,6 +362,9 @@ def hallway_lidar(assets: Path) -> Any:
     return HallwayLidar()
 
 
+HALLWAY_LIDAR = Camera(hallway_lidar, RobotNeeds(coordinates("hallway", x="m", y="m", heading="rad")), gives="scan")
+
+
 def lidar_network(assets: Path, model: Any) -> Any:
     from vision_sls.perception.lidar import LidarPerception
 
@@ -369,7 +395,7 @@ def f1tenth(index: int = 0) -> Scenario:
                     regularization=(1e6, 1e6, 1e6), x0=np.array([0.0, -5.0, np.pi / 2]), xG=np.array([0.0, 9.0, np.pi / 2]),
                     solver={"H_reg_coef": 1e-6}, sample=sample_across_the_hallway, plan_name="f1tenth",
                     simulate_after_planning=True, simulator="lidar", perception="lidar", assets="f1tenth",
-                    camera=hallway_lidar, network=lidar_network, state_network=lidar_state_network,
+                    camera=HALLWAY_LIDAR, network=lidar_network, state_network=lidar_state_network,
                     cbf_target=np.array([6.0, 9.25]))  # in the next hallway, to the right
 
 
@@ -408,7 +434,7 @@ def humanoid(index: int = 0) -> Scenario:
     return Scenario(model=m, N=initial.shape[1] - 1, Q=Q, R=R, Qf=Qf, regularization=(1e5, 1e5, 1e5),
                     x0=initial[:, 0], xG=np.load(HUMANOID_DATA / "reference_traj_G1_extracted.npz")["traj"], solver=options,
                     needs_convergence=False, plot=False, plan_name="G1", default_names=("G1_robust", "G1_rollout"),
-                    position_dims=7, sample=sample_one_state_down, camera=g1_camera, rollouts_start_at_plan=True)
+                    position_dims=7, sample=sample_one_state_down, camera=Camera(g1_camera), rollouts_start_at_plan=True)
 
 
 SCENARIOS: dict[str, Callable[[int], Scenario]] = {
@@ -433,4 +459,5 @@ def make_scenario(config: ExperimentConfig) -> Scenario:
         if scenario.noise_bound is None:
             raise ValueError(f"{config.scenario} takes no other noise bound")
         scenario.model.noise_bound = scenario.noise_bound(Path(config.noise_bound))
+    scenario.model.check()
     return scenario

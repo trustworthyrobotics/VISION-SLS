@@ -20,6 +20,8 @@ def use_paper_style(**sizes: float) -> None:
 
 def parser_for(description: str) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=description)
+    parser.add_argument("--results", type=Path, default=Path("."), metavar="FOLDER",
+                        help="the --output of the runs, where the figure goes too; default: this folder")
     parser.add_argument("--pdf", action="store_true", help="save each figure as PDF too, for a paper")
     return parser
 

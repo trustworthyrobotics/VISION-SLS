@@ -69,12 +69,13 @@ def main() -> None:
     ax_time, ax_cost = fig.add_axes((0.07, 0.79, 0.4, 0.2)), fig.add_axes((0.57, 0.79, 0.4, 0.2))
     ax_plan, ax_colorbar = fig.add_axes((0.09, 0.1, 0.8, 0.6)), fig.add_axes((0.91, 0.125, 0.012, 0.55))
     draw_scaling(ax_time, ax_cost, *(load_scaling(args.measured) if args.measured else (OURS, MOSEK)))
-    draw_plans(ax_plan, ax_colorbar, DrawnPlan.load("data/light-dark.npz"), DrawnPlan.load("data/light-dark_CE_0.npz"),
-               DrawnRollouts.load("data/rollout.npz"))
+    data = args.results / "data"
+    draw_plans(ax_plan, ax_colorbar, DrawnPlan.load(data / "light-dark.npz"), DrawnPlan.load(data / "light-dark_CE_0.npz"),
+               DrawnRollouts.load(data / "rollout.npz"))
     letter(ax_time, "a", 0.02, 0.95, size=18)
     letter(ax_cost, "b", 0.02, 0.95, size=18)
     letter(ax_plan, "c", 0.02, 0.96, "white", size=18)
-    save(fig, "imgs/light_dark.png", args.pdf, bbox_inches="tight")
+    save(fig, args.results / "imgs/light_dark.png", args.pdf, bbox_inches="tight")
 
 
 if __name__ == "__main__":

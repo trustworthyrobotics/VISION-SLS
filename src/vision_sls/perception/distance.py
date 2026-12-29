@@ -8,6 +8,8 @@ import numpy as np
 import torch
 from torch import nn
 
+from vision_sls.interfaces import IMAGE
+
 
 class DistanceNetwork(nn.Module):
     """From images [n, 3, height, width], with colours from 0 to 255, to the distance, scaled to [0, 1] over RANGE.
@@ -56,7 +58,9 @@ class ObstacleDistance:
         self.camera, self.network, self.device = camera, network, device
 
     def __call__(self, states: np.ndarray) -> np.ndarray:
-        images = torch.from_numpy(np.stack([self.camera(state) for state in states])).to(self.device)
+        seen = [self.camera(state) for state in states]
+        IMAGE.check("the network takes RGB images, but got one", seen[0])
+        images = torch.from_numpy(np.stack(seen)).to(self.device)
         with torch.no_grad():
             outputs = self.network(images.permute(0, 3, 1, 2).float())
         return DistanceNetwork.unscale(outputs.cpu().numpy()[:, 0].astype(float))

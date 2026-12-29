@@ -16,3 +16,5 @@ plan:
 rollouts:
   count: 50
   seed: 42
+  simulator: pybullet  # or model, without images
+  perception: dino  # or dino-local, trained on the images of this computer; model with the simulator model

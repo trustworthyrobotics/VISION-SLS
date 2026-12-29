@@ -6,8 +6,9 @@ from typing import Any
 
 import numpy as np
 
+from vision_sls.contracts import Array
 from vision_sls.control import OpenLoopPolicy, measured_step
-from vision_sls.interfaces import Observations, Perception, Plan, Policy, Simulator
+from vision_sls.interfaces import IMAGE, INPUTS, STATES, Observations, Perception, Plan, Policy, Simulator
 
 TOLERANCE = 1e-3
 
@@ -78,6 +79,10 @@ class Evaluator:
         to_policy, from_policy = _converters(policy)
         process, sensor = (np.stack([getattr(disturbance, name) for disturbance in disturbances]) if count else
                            np.zeros((0, 0, N)) for name in ("process", "sensor"))  # [num_envs, nw or nv, N]
+        if count:
+            STATES.check("the simulator returned initial states", np.stack(starts), num_envs=count, nx=nx)
+            Array((count, self.model.nw, N)).check("the sampler returned process disturbances", process)
+            Array((count, self.model.nv, N)).check("the sampler returned sensor disturbances", sensor)
         for t in range(N):
             observations: Observations = {}
             if observes & {"measurement", "image"}:
@@ -92,15 +97,14 @@ class Evaluator:
                 if "image" in observes:
                     if np.ndim(seen[0]) != 3:
                         raise ValueError("the policy observes images, but the simulator renders none")
+                    IMAGE.check("the simulator returned an image", seen[0])
                     observations["image"] = np.stack(seen)
             if "state" in observes:
                 observations["state"] = states[:, :, t].copy()
             inputs = from_policy(policy.act(to_policy(observations)))
-            if inputs.shape != (count, nu):
-                raise ValueError(f"the policy returned inputs of shape {inputs.shape}, expected {(count, nu)}")
+            INPUTS.check("the policy returned inputs", inputs, num_envs=count, nu=nu)
             following = simulator.step(states[:, :, t], inputs, process[:, :, t])
-            if np.shape(following) != (count, nx):
-                raise ValueError(f"the simulator returned states of shape {np.shape(following)}, expected {(count, nx)}")
+            STATES.check("the simulator returned states", following, num_envs=count, nx=nx)
             states[:, :, t + 1] = following
         return states
 

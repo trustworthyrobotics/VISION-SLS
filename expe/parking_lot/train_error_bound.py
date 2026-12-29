@@ -1,9 +1,9 @@
 """Fit the bound of the car's perception error, as in Table II, and test it on states that were not used for the fit.
 
-    python train_error_bound.py                                 # all columns of Table II, in seconds
-    python train_error_bound.py --samples 250 --solver mosek    # the mixed-integer program of the paper; or gurobi, scipy
-    python train_error_bound.py --images rendered               # on the images of this computer, see expe/rendering
-    python train_error_bound.py --degree 2 4 --coverage 0.95 0.99 --bias-max 0.02   # every combination of the settings
+    python expe/parking_lot/train_error_bound.py                                 # all columns of Table II, in seconds
+    python expe/parking_lot/train_error_bound.py --samples 250 --solver mosek    # the mixed-integer program of the paper; or gurobi, scipy
+    python expe/parking_lot/train_error_bound.py --images rendered               # on the images of this computer, see expe/rendering
+    python expe/parking_lot/train_error_bound.py --degree 2 4 --coverage 0.95 0.99 --bias-max 0.02   # every combination of the settings
 
 Writes checkpoints/error_bound_<degree>_<coverage>_<bias max>_<samples>.npz, and with --plot a figure of each bound.
 verify_perception.py tests one of them on new images.

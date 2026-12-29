@@ -4,9 +4,14 @@ import sys
 import casadi as ca
 import numpy as np
 
+from vision_sls.contracts import coordinates
 from vision_sls.dyn.model import Model, Vector
 
 base_path = os.path.dirname(__file__)
+LEG = ("hip_pitch", "hip_roll", "hip_yaw", "knee", "ankle_pitch", "ankle_roll")
+ARM = ("shoulder_pitch", "shoulder_roll", "shoulder_yaw", "elbow", "wrist")
+JOINTS = (*(f"left_{joint}" for joint in LEG), *(f"right_{joint}" for joint in LEG), "waist_yaw",
+          *(f"left_{joint}" for joint in ARM), *(f"right_{joint}" for joint in ARM))
 
 class G1(Model):
     """Unitree G1 humanoid with 23 joints, from Pinocchio (generate_ddyn.py), without contacts.
@@ -23,6 +28,12 @@ class G1(Model):
     The step of the compiled dynamics is fixed, COMPILED_DT. They return a unit quaternion; the process noise dt E w is
     added after it, to every state, so that the quaternion of a simulated state is not exactly a unit one.
     """
+
+    states = (coordinates("world", x="m", y="m", z="m", qx="1", qy="1", qz="1", qw="1")
+              + coordinates("joint", **{joint: "rad" for joint in JOINTS})
+              + coordinates("body", vx="m/s", vy="m/s", vz="m/s", wx="rad/s", wy="rad/s", wz="rad/s")  # the pelvis
+              + coordinates("joint", **{f"{joint}_rate": "rad/s" for joint in JOINTS}))
+    inputs = coordinates("joint", **{f"{joint}_torque": "N m" for joint in JOINTS})
 
     COMPILED_DT = 0.01  # [s], in generate_ddyn.py
 

@@ -19,7 +19,7 @@ MIDDLE = 31.5  # of the 64 rays
 def run(tmp_path_factory):
     pytest.importorskip("torch")
     output = tmp_path_factory.mktemp("f1tenth")
-    assert main(["f1tenth", "ours", "100", "--output", str(output)]) == 0
+    assert main(["f1tenth", "--rollouts", "100", "--output", str(output)]) == 0
     return output
 
 
@@ -98,7 +98,7 @@ def test_network_stays_within_the_assumed_noise():
     ("parking-lot", {"simulator": "lidar"}), ("light-dark", {"perception": "lidar"})])
 def test_other_sensors_are_rejected(scenario, choice):
     config = ExperimentConfig(scenario, **choice)
-    with pytest.raises(ValueError, match="has no|needs the simulator"):
+    with pytest.raises(ValueError, match="has no|takes scans, but the simulator"):
         components.resolve(make_scenario(config), config)
 
 

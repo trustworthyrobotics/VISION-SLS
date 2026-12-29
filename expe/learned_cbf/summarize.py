@@ -1,5 +1,5 @@
 """Success and violation rates of a sweep over the starts, by the definitions of the first version of the code and by
-those of the other experiments: python summarize.py <folder of the sweep>, see docs/reproduce.md."""
+those of the other experiments: python expe/learned_cbf/summarize.py <folder of the sweep>, see docs/reproduce.md."""
 
 import argparse
 import csv

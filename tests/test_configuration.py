@@ -8,7 +8,8 @@ import pytest
 
 from vision_sls.dyn.light_dark_of import LightDark_OF
 from vision_sls.experiments import ExperimentConfig, scenarios
-from vision_sls.experiments.record import coefficients, describe_task, settings_of
+from vision_sls.experiments.components import settings_of
+from vision_sls.experiments.record import coefficients, describe_task
 from vision_sls.experiments.runner import main, parse
 from vision_sls.experiments.scenarios import SCENARIOS, make_scenario
 from vision_sls.experiments.sweep import plan_name, rollout_name
@@ -64,12 +65,12 @@ def test_an_unknown_solver_option_is_an_error_without_planning_too(capsys):
 @pytest.fixture(scope="module")
 def planned(tmp_path_factory):
     output = tmp_path_factory.mktemp("planned")
-    assert main(["light-dark", "ours", "2", "--output", str(output)]) == 0
+    assert main(["light-dark", "--rollouts", "2", "--output", str(output)]) == 0
     return output
 
 
 def test_rollouts_need_the_plan_of_their_settings(planned, capsys):
-    again = ["light-dark", "ours", "2", "--output", str(planned), "--simulate-only"]
+    again = ["light-dark", "--rollouts", "2", "--output", str(planned), "--simulate-only"]
     before = (planned / "data" / "rollout.json").read_text()
     assert main([*again, "--set", "tolerance=1e-5"]) == 1
     assert "solver.tolerance is 0.001 in the plan, 1e-05 now" in capsys.readouterr().err
@@ -89,7 +90,7 @@ def test_a_change_in_the_code_gives_another_plan(planned, monkeypatch, capsys):
 
     monkeypatch.setattr(LightDark_OF, "__init__", tighter)
     assert plan_name(config) != name
-    assert main(["light-dark", "ours", "2", "--output", str(planned), "--simulate-only"]) == 1
+    assert main(["light-dark", "--rollouts", "2", "--output", str(planned), "--simulate-only"]) == 1
     assert "task.model.g is" in capsys.readouterr().err
 
 

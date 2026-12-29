@@ -4,6 +4,7 @@ import casadi as ca
 import matplotlib.pyplot as plt
 import numpy as np
 
+from vision_sls.contracts import coordinates
 from vision_sls.dyn.model import Model, Vector
 
 
@@ -15,6 +16,9 @@ class Unicycle(Model):
     Frame: the planner's, fixed to the parking lot. The scene and the network have x 3 m further, see PARKING_OFFSET in
     vision_sls.experiments.scenarios.
     """
+
+    states = coordinates("parking lot", x="m", y="m", heading="rad") + coordinates("body", speed="m/s")
+    inputs = coordinates("body", yaw_rate="rad/s", acceleration="m/s^2")
 
     def __init__(self) -> None:
         self.nx = 4

@@ -13,7 +13,8 @@ from vision_sls.dyn.light_dark_of import LightDark_OF
 from vision_sls.evaluation import Disturbance, Evaluator
 from vision_sls.experiments import ExperimentConfig, main
 from vision_sls.experiments import components as registry
-from vision_sls.experiments.record import file_hash, settings_of
+from vision_sls.experiments.components import settings_of
+from vision_sls.experiments.record import file_hash
 from vision_sls.experiments.scenarios import DISTURBANCES, make_scenario, short_hash
 from vision_sls.experiments.sweep import main as sweep
 from vision_sls.experiments.sweep import plan_is_stored, plan_name
@@ -26,7 +27,7 @@ from vision_sls.simulation import ModelSimulator, true_model
 def stored(tmp_path_factory):
     """A light-dark plan."""
     output = tmp_path_factory.mktemp("plan")
-    assert main(["light-dark", "ours", "0", "--output", str(output)]) == 0
+    assert main(["light-dark", "--rollouts", "0", "--output", str(output)]) == 0
     return output, Plan.load(output / "data/light-dark.npz")
 
 
@@ -181,8 +182,8 @@ def test_true_model_changes_the_simulated_robot_only():
 
 def test_true_model_changes_the_rollouts_not_the_plan(stored, tmp_path):
     output, _ = stored
-    assert main(["light-dark", "ours", "10", "--true", "noise*=3", "--output", str(output)], simulate_only=True) == 0
-    assert main(["light-dark", "ours", "10", "--output", str(output)], simulate_only=True) == 0
+    assert main(["light-dark", "--rollouts", "10", "--true", "noise*=3", "--output", str(output), "--simulate-only"]) == 0
+    assert main(["light-dark", "--rollouts", "10", "--output", str(output), "--simulate-only"]) == 0
     data = sorted(output.glob("data/rollout*.npz"))
     assert [path.name for path in data] == ["rollout.npz", f"rollout_true-{short_hash({'noise*': 3})}.npz"]
     nominal, disturbed = (np.load(path)["rollout_states"] for path in data)
@@ -191,8 +192,8 @@ def test_true_model_changes_the_rollouts_not_the_plan(stored, tmp_path):
 
 def test_open_loop_controller_matches_the_open_loop_rollouts(stored):
     output, _ = stored
-    assert main(["light-dark", "ours", "5", "--controller", "open-loop", "--output", str(output)], simulate_only=True) == 0
-    assert main(["light-dark", "ours", "5", "--output", str(output)], simulate_only=True) == 0
+    assert main(["light-dark", "--rollouts", "5", "--controller", "open-loop", "--output", str(output), "--simulate-only"]) == 0
+    assert main(["light-dark", "--rollouts", "5", "--output", str(output), "--simulate-only"]) == 0
     open_loop, sls = np.load(output / "data/rollout_open-loop.npz"), np.load(output / "data/rollout.npz")
     # the reference starts without the deviation of the initial state; light-dark integrates, so it stays the same
     shift = open_loop["rollout_states"] - sls["rollout_states_open"]
@@ -218,7 +219,7 @@ def test_wrong_components_are_rejected(arguments, tmp_path):
 
 
 def test_sweep_records_and_warns_about_what_policies_observe(tmp_path, capsys):
-    assert sweep(["light-dark", "ours", "3", "--set", "tolerance=0.002", "--vary", "controller=sls,open-loop",
+    assert sweep(["light-dark", "--rollouts", "3", "--set", "tolerance=0.002", "--vary", "controller=sls,open-loop",
                   "--output", str(tmp_path)]) == 0
     rows = {row["controller"]: row for row in csv.DictReader((tmp_path / "sweep.csv").open())}
     assert (rows["sls"]["observes"], rows["sls"]["knows"]) == ("measurement", "model plan")
@@ -227,7 +228,7 @@ def test_sweep_records_and_warns_about_what_policies_observe(tmp_path, capsys):
 
 
 def test_sweep_solves_each_plan_once(tmp_path):
-    arguments = ["light-dark", "ours", "4", "--set", "tolerance=0.002", "--vary", "true.noise*=1,2", "--vary", "seed=1,2",
+    arguments = ["light-dark", "--rollouts", "4", "--set", "tolerance=0.002", "--vary", "true.noise*=1,2", "--vary", "seed=1,2",
                  "--output", str(tmp_path)]
     assert sweep(arguments) == 0
     rows = list(csv.DictReader((tmp_path / "sweep.csv").open()))
@@ -287,7 +288,7 @@ def test_disturbance_models():
 
 def test_disturbance_option_changes_the_rollouts(stored):
     output, _ = stored
-    assert main(["light-dark", "ours", "5", "--disturbance", "uniform", "--output", str(output)], simulate_only=True) == 0
+    assert main(["light-dark", "--rollouts", "5", "--disturbance", "uniform", "--output", str(output), "--simulate-only"]) == 0
     assert np.load(output / "data/rollout_uniform.npz")["rollout_states"].shape[0] == 5
     with pytest.raises(SystemExit):
         main(["light-dark", "--disturbance", "unknown", "--output", str(output)])

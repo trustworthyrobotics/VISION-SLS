@@ -1,4 +1,4 @@
-"""Run each planner script and compare its plan with a stored one.
+"""Plan each experiment and compare its plan with a stored one.
 
 Each plan must also be good by itself: a new stored plan cannot hide a worse solver. If a plan differs, the message says
 whether it is worse, or another one that is as good. The rollouts compare the feedback, and how well the closed loop does.
@@ -28,15 +28,14 @@ ITERATIONS = GOLDEN / "iterations.json"  # of each stored plan
 ATOL = 1e-4  # a 1% change of the noise moves the plan by 1e-3, changing package versions by 1e-14
 
 # the hardware plan as the original code made it, with the OSQP of CasADi 3.7
-CASES = [("light-dark", "light-dark/main_light_dark.py", "", "light-dark"),
-         ("turtlebot", "hardware/turtlebot_plan.py", "", "turtlebot_CE_0")]
+CASES = [("light-dark", "ours", 0, "light-dark"), ("turtlebot", "CE", 0, "turtlebot_CE_0")]
 OLD_OSQP = tuple(int(part) for part in version("casadi").split(".")[:2]) < (3, 8)
 for variant in ("ours", "CE", "nonrobust"):
     tag = "" if variant == "ours" else f"{variant}_"
     start = 1 if variant == "nonrobust" else 0  # of the car: no non-robust plan from start 0, see docs/reproduce.md
     CASES += [
-        ("parking-lot", "parking_lot/main_parking_lot.py", f"{variant} --index {start}", f"unicycle_of_perception_{tag}{start}"),
-        ("quadrotor", "quad_perception/main_quad10d_perception.py", variant, f"quad10d_perception_{tag}0"),
+        ("parking-lot", variant, start, f"unicycle_of_perception_{tag}{start}"),
+        ("quadrotor", variant, 0, f"quad10d_perception_{tag}0"),
     ]
 
 
@@ -79,16 +78,16 @@ def assert_no_more_iterations(name, count):
 
 
 @pytest.mark.regression
-@pytest.mark.parametrize(("scenario", "script", "variant", "name"), CASES, ids=[case[3] for case in CASES])
-def test_plan_matches_golden(scenario, script, variant, name, tmp_path, update_golden):
+@pytest.mark.parametrize(("scenario", "variant", "start", "name"), CASES, ids=[case[3] for case in CASES])
+def test_plan_matches_golden(scenario, variant, start, name, tmp_path, update_golden):
     if name.startswith("turtlebot") and not OLD_OSQP:
         pytest.skip("the hardware plan needs the OSQP of CasADi 3.7; that of 3.8 makes another plan")
     env = os.environ | {"MPLBACKEND": "Agg"}
-    cmd = [sys.executable, str(ROOT / "expe" / script), *variant.split()]
+    cmd = [sys.executable, "-m", "vision_sls.experiments", scenario, "--variant", variant, "--index", str(start)]
     run = subprocess.run(cmd, cwd=tmp_path, env=env, capture_output=True, text=True, timeout=900)
     assert run.returncode == 0, run.stderr[-2000:]
 
-    plan, start = np.load(tmp_path / "data" / f"{name}.npz"), 1 if name.endswith("_1") else 0
+    plan = np.load(tmp_path / "data" / f"{name}.npz")
     task = make_scenario(ExperimentConfig(scenario, index=start))
     found = quality(task, plan)
     assert all(found[key] <= limit for key, limit in LIMITS.items()), found
@@ -97,7 +96,7 @@ def test_plan_matches_golden(scenario, script, variant, name, tmp_path, update_g
     assert record["dynamics_error"] == pytest.approx(max(found["dynamics error"], found["start error"]), abs=1e-9)
     assert record["max_constraint_violation"] == pytest.approx(max(found["constraint violation"], found["collision"]), abs=1e-9)
     assert record["cost_nominal"] == pytest.approx(found["cost"], rel=1e-9)
-    config = ExperimentConfig(scenario, record["config"]["variant"], start, rollouts=20, simulator="model", perception="model",
+    config = ExperimentConfig(scenario, variant, start, rollouts=20, simulator="model", perception="model",
                               disturbance="uniform")
     rates = save_rollouts(config, tmp_path, name="rollouts", plan_name=name, frames=False)
     if "nonrobust" not in name:
@@ -122,7 +121,7 @@ def test_plan_matches_golden(scenario, script, variant, name, tmp_path, update_g
     ("quadrotor", "ours", "quad10d_perception_0"),
 ])
 def test_paper_settings_give_the_plan_of_the_original_code(scenario, variant, name, tmp_path):
-    cmd = [sys.executable, "-m", "vision_sls.experiments", scenario, variant, "--output", str(tmp_path),
+    cmd = [sys.executable, "-m", "vision_sls.experiments", scenario, "--variant", variant, "--output", str(tmp_path),
            "--config", str(ROOT / "expe" / "configs" / "paper" / f"{scenario}.yaml")]
     run = subprocess.run(cmd, cwd=tmp_path, env=os.environ | {"MPLBACKEND": "Agg"}, capture_output=True, text=True, timeout=900)
     assert run.returncode == 0, run.stderr[-2000:]

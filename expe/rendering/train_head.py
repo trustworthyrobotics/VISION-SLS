@@ -1,7 +1,7 @@
 """Adapt the perception network of an experiment to the images of this computer, from render_features.py.
 
-    python train_head.py parking-lot
-    python train_head.py quadrotor
+    python expe/rendering/train_head.py parking-lot
+    python expe/rendering/train_head.py quadrotor
 
 The rendered images may differ between GPUs, and the networks of the paper were trained on those of an NVIDIA GPU on Linux.
 This continues their training on images of this computer, with the measurement matrix C as it is.

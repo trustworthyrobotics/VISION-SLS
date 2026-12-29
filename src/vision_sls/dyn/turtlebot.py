@@ -4,6 +4,7 @@ import casadi as ca
 import matplotlib.pyplot as plt
 import numpy as np
 
+from vision_sls.contracts import coordinates
 from vision_sls.dyn.model import Model, Vector
 
 
@@ -15,6 +16,9 @@ class Turtlebot(Model):
     Input [2]: forward acceleration [m/s^2], yaw acceleration [rad/s^2].
     Frame: fixed to the room; the plan of the hardware experiment starts at its origin, along x.
     """
+
+    states = coordinates("room", x="m", y="m", heading="rad") + coordinates("body", speed="m/s", yaw_rate="rad/s")
+    inputs = coordinates("body", acceleration="m/s^2", yaw_acceleration="rad/s^2")
 
     def __init__(self) -> None:
         self.nx = 5

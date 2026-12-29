@@ -11,7 +11,7 @@
 From the policy on, everything has one row per environment: states are [num_envs, nx], and so on.
 
 Each one sees only these interfaces: the solver knows no simulator, network or figure, and a new simulator, network
-or policy is one more class that follows them, registered in vision_sls.experiments.components.
+or policy is one more class that follows them, with an entry in vision_sls.experiments.components.
 
 Policies are Protocols, not base classes: a policy from another library (a PPO or diffusion policy, a network trained
 by imitation) fits as it is, without inheriting from anything here.
@@ -20,9 +20,17 @@ by imitation) fits as it is, without inheriting from anything here.
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Literal, Protocol, get_args, runtime_checkable
 
 import numpy as np
+
+from vision_sls.contracts import Array, one_of
+
+# what the components exchange; the evaluator and the perceptions check it. num_envs: environments of the batch
+STATES = Array(("num_envs", "nx"))
+INPUTS = Array(("num_envs", "nu"))
+IMAGE = Array((None, None, 3), "uint8")  # height, width, RGB from 0 to 255
+SCAN = Array((None,), "float")  # rays [m]
 
 
 @dataclass(frozen=True)
@@ -36,6 +44,19 @@ class Plan:
     Phi_ux: np.ndarray  # [(N + 1) nu, (N + 1) nx], input from process noise
     Phi_xy: np.ndarray  # [(N + 1) nx, (N + 1) ny], state from measurement noise
     Phi_uy: np.ndarray  # [(N + 1) nu, (N + 1) ny], input from measurement noise
+
+    def __post_init__(self) -> None:
+        Array((None, None)).check("the plan has nominal_u", self.nominal_u)
+        Array((None, None)).check("the plan has Phi_xy", self.Phi_xy)
+        steps, nx, nu = self.horizon + 1, len(self.nominal_x), len(self.nominal_u)
+        states, inputs, measurements = steps * nx, steps * nu, steps * self.ny
+        for name, shape in {"nominal_x": (nx, steps), "Phi_xx": (states, states), "Phi_ux": (inputs, states),
+                            "Phi_xy": (states, measurements), "Phi_uy": (inputs, measurements)}.items():
+            Array(shape).check(f"the plan has {name}", getattr(self, name))
+
+    @property
+    def ny(self) -> int:
+        return self.Phi_xy.shape[1] // (self.horizon + 1)
 
     @property
     def horizon(self) -> int:
@@ -60,31 +81,41 @@ class Planner(Protocol):
     def solve(self, x0: np.ndarray, xG: np.ndarray | None, obstacles: Any) -> Any: ...
 
 
-OBSERVATIONS = ("measurement", "state", "image")  # what a policy can observe, see Information
+# Names that are compared between components. mypy finds a misspelled one before running, one_of when it is used
+Observed = Literal["measurement", "state", "image"]  # what a policy can observe, see Information
+Measured = Literal["output", "state"]  # what a measurement is, see Information
+Sensed = Literal["state", "image", "scan"]  # what a simulator gives, and a perception takes: STATES, IMAGE or SCAN
+OBSERVATIONS: tuple[str, ...] = get_args(Observed)
+MEASURES: tuple[str, ...] = get_args(Measured)
+SENSED: tuple[str, ...] = get_args(Sensed)
 
 
 @dataclass(frozen=True)
 class Information:
     """What a policy is given, so that comparisons between policies can account for it.
 
-    observes: per step, a subset of OBSERVATIONS. "measurement": y_t, of the state before, as the planner assumes,
+    observes: per step, a subset of Observed. "measurement": y_t, of the state before, as the planner assumes,
         through the perception. "state": the true state x_t. "image": what the camera sees, as the measurement does.
-    knows: beforehand, such as "plan", "model" (equations, constraints), "noise bound".
+    knows: beforehand, such as "plan", "model" (equations, constraints), "noise bound". "renderer": it may render the
+        image of any state, so the simulator has to have a camera.
+    measures: what it takes the measurement for: "output", the C x of the planner's model, or "state", the state itself.
     """
 
-    observes: frozenset[str] = frozenset()
+    observes: frozenset[Observed] = frozenset()
     knows: frozenset[str] = frozenset()
+    measures: Measured = "output"
 
     def __post_init__(self) -> None:
-        unknown = set(self.observes) - set(OBSERVATIONS)
+        unknown = set[str](self.observes) - set(OBSERVATIONS)
         if unknown:
             raise ValueError(f"cannot observe {sorted(unknown)}, choose from {', '.join(OBSERVATIONS)}")
+        one_of("measures", self.measures, MEASURES)
 
     def to_dict(self) -> dict[str, list[str]]:
         return {"observes": sorted(self.observes), "knows": sorted(self.knows)}
 
 
-Observations = dict[str, Any]  # name in OBSERVATIONS -> [num_envs, ...] array, or tensor for a torch policy
+Observations = dict[str, Any]  # name in Observed -> [num_envs, ...] array, or tensor for a torch policy
 
 
 @runtime_checkable
@@ -117,7 +148,8 @@ class Simulator(Protocol):
         ...
 
     def observe(self, states: np.ndarray) -> Any:
-        """What the sensor gets at each state [num_envs, nx]: the states themselves, or a list of camera images."""
+        """What the sensor gets at each state [num_envs, nx]: the states themselves, or a list of camera images (IMAGE)
+        or LiDAR scans (SCAN)."""
         ...
 
     def close(self) -> None: ...
@@ -131,5 +163,7 @@ class Perception(Protocol):
         """Measurements [num_envs, ny], from what Simulator.observe returns.
 
         :param noise: [num_envs, nv], drawn for this step; a perception that has its own may ignore it
+
+        A trained one may have an attribute C, the matrix that it was trained for: it has to be that of the planner's model.
         """
         ...

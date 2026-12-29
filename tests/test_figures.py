@@ -61,11 +61,14 @@ def backbone(monkeypatch):
     return install
 
 
+def command(experiment, output):
+    return ["--config", str(EXPE / f"configs/revised/{experiment}.yaml"), "--variant", "CE", "--output", str(output)]
+
+
 def draw(script, folder, monkeypatch, *options):
-    """Run a figure script in a folder with its data, without LaTeX and at a low resolution."""
+    """Run a figure script on the results in a folder, without LaTeX and at a low resolution."""
     monkeypatch.setattr(figures, "PAPER_STYLE", {"text.usetex": False, "figure.dpi": 40})
-    monkeypatch.chdir(folder)
-    monkeypatch.setattr("sys.argv", [script, *map(str, options)])
+    monkeypatch.setattr("sys.argv", [script, "--results", str(folder), *map(str, options)])
     with matplotlib.rc_context():
         runpy.run_path(str(EXPE / script), run_name="__main__")
     matplotlib.pyplot.close("all")
@@ -96,7 +99,7 @@ def make_up_run(folder, plan, rollouts, nx, steps):
 
 def test_light_dark_figure(tmp_path, monkeypatch):
     for variant in ("ours", "CE"):
-        assert main(["light-dark", variant, "3", "--output", str(tmp_path)]) == 0
+        assert main(["light-dark", "--variant", variant, "--rollouts", "3", "--output", str(tmp_path)]) == 0
     draw("light-dark/plot.py", tmp_path, monkeypatch)
     assert_drawn(tmp_path / "imgs/light_dark.png")
     paper = (tmp_path / "imgs/light_dark.png").read_bytes()
@@ -123,8 +126,6 @@ def test_quadrotor_states_figure(tmp_path, monkeypatch):
 
 def test_turtlebot_figures(tmp_path, monkeypatch):
     make_up_run(tmp_path, "turtlebot_CE_0", None, nx=3, steps=61)
-    for run in (EXPE / "hardware").glob("visited_poses_*.npz"):
-        shutil.copy(run, tmp_path)
     draw("hardware/plot_rollout.py", tmp_path, monkeypatch)
     assert_drawn(tmp_path / "imgs/turtlebot_rollout.png")
     assert not (tmp_path / "imgs/turtlebot_images.png").exists(), "without the images of the robot"
@@ -142,8 +143,8 @@ def test_parking_lot_through_images(tmp_path, backbone, monkeypatch):
     poses, features = torch.load(EXPE / CAR_IMAGES, map_location="cpu")
     backbone("ParkingLotCamera",
              lambda x: features[np.linalg.norm(poses.numpy() - (x + PARKING_OFFSET)[:3], axis=1).argmin()])
-    for simulate in (False, True):
-        assert main(["CE", "2", "--output", str(tmp_path)], scenario="parking-lot", simulate_only=simulate) == 0
+    for step in ([], ["--simulate-only"]):
+        assert main([*command("parking-lot", tmp_path), "--rollouts", "2", *step]) == 0
     rollouts = np.load(tmp_path / "data/rollout_CE_0.npz")
     plan = np.load(tmp_path / "data/unicycle_of_perception_CE_0.npz")["nominal_traj"].squeeze()
     assert rollouts["avg_inference_time"] > 0
@@ -164,8 +165,8 @@ def test_quadrotor_through_images(tmp_path, backbone, monkeypatch):
     import torch
 
     backbone("QuadrotorCamera", lambda x: torch.zeros(1024))
-    for simulate in (False, True):
-        assert main(["CE", "1", "--output", str(tmp_path)], scenario="quadrotor", simulate_only=simulate) == 0
+    for step in ([], ["--simulate-only"]):
+        assert main([*command("quadrotor", tmp_path), "--rollouts", "1", *step]) == 0
     assert np.load(tmp_path / "data/rollout_CE_0.npz")["avg_inference_time"] > 0
     copy_run(tmp_path, {"quad10d_perception_CE_0": "quad10d_perception_0", "rollout_CE_0": "rollout_0"})
     copy_run(tmp_path, {"quad10d_perception_0": "quad10d_perception_nonrobust_0", "rollout_0": "rollout_nonrobust_0"})

@@ -1,9 +1,9 @@
 """Images of random states, rendered on this computer, as DINOv2 features: the training data of train_head.py.
 
-    python render_features.py parking-lot --count 9000
-    python render_features.py parking-lot --original   # the 5000 states whose original features are in expe/parking_lot/data
-    python render_features.py parking-lot_edges --count 3000   # along both sides
-    python render_features.py quadrotor --count 24000
+    python expe/rendering/render_features.py parking-lot --count 9000
+    python expe/rendering/render_features.py parking-lot --original   # the 5000 states whose original features are in expe/parking_lot/data
+    python expe/rendering/render_features.py parking-lot_edges --count 3000   # along both sides
+    python expe/rendering/render_features.py quadrotor --count 24000
 
 Writes data/<scenario>_<part>.npz, 500 images each. An interrupted run goes on where it stopped, and a larger --count adds
 images. States and seed do not depend on the count.
@@ -90,7 +90,7 @@ def main() -> None:
         return
     scenario: Any = SCENARIOS[args.scenario.removesuffix("_edges")](0)
     assets = Path(__file__).resolve().parents[1] / scenario.assets
-    camera, dino = scenario.camera(assets), scenario.network(assets, scenario.model)
+    camera, dino = scenario.camera.make(assets), scenario.network(assets, scenario.model)
     for part in missing:
         start = time.perf_counter()
         states = STATES[args.scenario](np.random.default_rng([0, part]), PART) if original is None else original[part * PART:][:PART]

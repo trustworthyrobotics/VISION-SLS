@@ -11,6 +11,7 @@ from typing import Any
 
 import numpy as np
 
+from vision_sls.contracts import RobotNeeds, coordinates
 from vision_sls.interfaces import Information, Observations, Plan
 from vision_sls.solver.nlp import NLP
 
@@ -43,6 +44,8 @@ class LearnedCBFPolicy:
     """
 
     information = Information(observes=frozenset({"state"}), knows=frozenset({"plan", "model", "obstacles", "renderer"}))
+    needs = RobotNeeds(coordinates(None, x="m", y="m", heading="rad") + coordinates("body", speed="m/s"),
+                       coordinates("body", yaw_rate="rad/s", acceleration="m/s^2"))
 
     def __init__(self, plan: Plan, model: Any, planner: NominalPlanner, distance: Distance, num_envs: int,
                  margin: float = 0.1, decay: float = 0.5, samples: int = 10, attempts: int = 10):
