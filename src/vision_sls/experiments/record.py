@@ -17,6 +17,7 @@ from typing import Any
 import casadi as ca
 import numpy as np
 
+from vision_sls.contracts import Coordinates
 from vision_sls.control import measured_step
 from vision_sls.experiments.config import ExperimentConfig
 from vision_sls.experiments.scenarios import DISTURBANCES, Scenario
@@ -62,7 +63,7 @@ def coefficients(model: Any) -> dict[str, Any]:
     names = {name: value for part in reversed(type(model).__mro__) for name, value in vars(part).items()} | vars(model)
     found = {}
     for name, value in sorted(names.items()):
-        if name.startswith("_") or isinstance(value, bool):
+        if name.startswith("_") or isinstance(value, (bool, Coordinates)):  # names and units are no numbers
             continue
         if isinstance(value, (int, float, np.ndarray, ca.DM)):
             found[name] = describe_array(value)

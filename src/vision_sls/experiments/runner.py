@@ -201,6 +201,8 @@ def parse(argv: Sequence[str] | None = None, parser: argparse.ArgumentParser | N
         experiment = make_scenario(config)
         experiment.solver_config(config)  # reject wrong options, also if nothing is planned
         components.resolve(experiment, config)
+        if getattr(args, "video", False) and not components.renders_images(experiment):
+            raise ValueError(f"{config.scenario} has no scene for --video")
         true_model(experiment.model, config.true_model)  # reject unknown coefficients before planning
     except (OSError, TypeError, ValueError) as error:
         parser.error(str(error))

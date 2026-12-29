@@ -58,6 +58,14 @@ def test_measurement_of_an_image(dino):
     assert perception.statistics()["avg_inference_time"] > 0
 
 
+def test_an_image_in_another_range_is_an_error(dino):
+    """Colours from 0 to 1 would give a measurement, but a wrong one."""
+    perception = dino.DinoPerception(colour, "vitl14", "cpu")
+    assert perception.C is None  # this head knows no matrix
+    with pytest.raises(ValueError, match="of dtype float64, expected uint8"):
+        perception.measure([np.zeros((512, 512, 3))], np.zeros((1, 3)))
+
+
 def test_profiler_times_each_part_of_the_perception(dino):
     from vision_sls.experiments.profiling import Stopwatch, watch_loop
 

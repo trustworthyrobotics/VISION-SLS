@@ -3,6 +3,7 @@ from typing import Any
 import casadi as ca
 import numpy as np
 
+from vision_sls.contracts import coordinates
 from vision_sls.dyn.model import Model, Vector
 
 
@@ -16,6 +17,9 @@ class F1Tenth_OF(Model):
     The measurement [3] is the output of the network, in rad. C is that of the original network, learned with it: its rows
     are the heading, up to the sign.
     """
+
+    states = coordinates("hallway", x="m", y="m", heading="rad")
+    inputs = coordinates("hallway", vx="m/s", vy="m/s")
 
     def __init__(self) -> None:
         self.nx = self.ny = self.nw = self.nv = 3

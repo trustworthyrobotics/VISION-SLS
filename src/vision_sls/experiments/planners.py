@@ -8,6 +8,7 @@ from typing import Any, Protocol
 
 import numpy as np
 
+from vision_sls.contracts import ANY_ROBOT, RobotNeeds, coordinates
 from vision_sls.control.cbf import NominalPlanner
 from vision_sls.experiments.config import ExperimentConfig
 from vision_sls.experiments.record import describe_array, describe_solver
@@ -77,7 +78,7 @@ class SLSPlanner:
 
 
 def nominal_planner(scenario: Scenario) -> NominalPlanner:
-    assert scenario.cbf_planner is not None and scenario.xG is not None  # see available of the controller
+    assert scenario.cbf_planner is not None and scenario.xG is not None  # see available in PLANNERS
     return NominalPlanner(scenario.model, scenario.N, scenario.xG, scenario.obstacles, **scenario.cbf_planner)
 
 
@@ -125,8 +126,29 @@ def without_feedback(scenario: Scenario, x: np.ndarray, u: np.ndarray) -> Mappin
             "Phi_xy": np.zeros((states, measurements)), "Phi_uy": np.zeros((inputs, measurements))}
 
 
-PLANNERS: dict[str, Callable[[Scenario, ExperimentConfig], ExperimentPlanner]] = {
-    "sls": SLSPlanner,  # ours
-    "nominal": IPOPTPlanner,
-    "straight": StraightPlanner,
+def always(scenario: Scenario) -> bool:
+    return True
+
+
+def has_cbf_planner(scenario: Scenario) -> bool:
+    return scenario.cbf_planner is not None
+
+
+def has_one_goal(scenario: Scenario) -> bool:
+    return scenario.xG is not None and scenario.xG.ndim == 1  # not one for each step
+
+
+@dataclass(frozen=True)
+class PlannerEntry:
+    make: Callable[[Scenario, ExperimentConfig], ExperimentPlanner]
+    needs: RobotNeeds = ANY_ROBOT
+    available: Callable[[Scenario], bool] = always  # whether a scenario has what the planner needs
+
+
+PLANNERS: dict[str, PlannerEntry] = {
+    "sls": PlannerEntry(SLSPlanner),  # ours
+    "nominal": PlannerEntry(IPOPTPlanner, available=has_cbf_planner),
+    # a robot whose inputs are the velocity of its position: for another one, the plan would be wrong without an error
+    "straight": PlannerEntry(StraightPlanner, RobotNeeds(coordinates(None, x="m", y="m"), coordinates(None, vx="m/s", vy="m/s")),
+                             available=has_one_goal),
 }

@@ -4,6 +4,7 @@ import casadi as ca
 import matplotlib.pyplot as plt
 import numpy as np
 
+from vision_sls.contracts import coordinates
 from vision_sls.dyn.model import Model, Vector
 
 
@@ -12,6 +13,9 @@ class LightDark(Model):
 
     State [2]: position x, y [m]. Input [2]: velocity along x, y [m/s].
     """
+
+    states = coordinates("plane", x="m", y="m")
+    inputs = coordinates("plane", vx="m/s", vy="m/s")
 
     def __init__(self) -> None:
         self.nx = 2

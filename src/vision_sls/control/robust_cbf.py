@@ -7,6 +7,7 @@ give the nominal controller's gains and reference, nor the function beta: those 
 
 import numpy as np
 
+from vision_sls.contracts import RobotNeeds, coordinates
 from vision_sls.interfaces import Information, Observations
 
 
@@ -22,6 +23,7 @@ class RobustCBFPolicy:
     """
 
     information = Information(observes=frozenset({"measurement"}), knows=frozenset({"model"}), measures="state")
+    needs = RobotNeeds(coordinates(None, x="m", y="m"), coordinates(None, vx="m/s", vy="m/s"))  # all in one frame
 
     def __init__(self, walls: tuple[float, float], target: np.ndarray, max_speed: np.ndarray, margin: float = 0.35,
                  decay: float = 1.0, gain: float = 1.0):

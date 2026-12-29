@@ -90,7 +90,7 @@ def main() -> None:
         return
     scenario: Any = SCENARIOS[args.scenario.removesuffix("_edges")](0)
     assets = Path(__file__).resolve().parents[1] / scenario.assets
-    camera, dino = scenario.camera(assets), scenario.network(assets, scenario.model)
+    camera, dino = scenario.camera.make(assets), scenario.network(assets, scenario.model)
     for part in missing:
         start = time.perf_counter()
         states = STATES[args.scenario](np.random.default_rng([0, part]), PART) if original is None else original[part * PART:][:PART]

@@ -54,7 +54,7 @@ The code is one package, `vision_sls`, in `src/vision_sls`. Each part has one jo
 | Part | Job | Knows nothing of |
 | --- | --- | --- |
 | `solver` | our method. `SCP_OF_SLS` plans for a nonlinear model, `SolverConfig` lists its options, and `tube=` selects how the tube is computed: `RiccatiTube()` (default, fast) or `MosekTube()` (SDP benchmark) | simulators, networks, figures |
-| `dyn` | dynamics and measurement models; their docstrings give the order, units and frame of the states | simulators, networks |
+| `dyn` | dynamics and measurement models, which declare the order, units and frame of their states and inputs | simulators, networks |
 | `control` | policies (controllers) for a batch of environments: `SLSPolicy` (output feedback from the plan), `TorchSLSPolicy` (the same on a GPU), `OpenLoopPolicy`, `LearnedCBFPolicy` and `RobustCBFPolicy` (baselines) | simulators, networks |
 | `simulation` | `ModelSimulator` steps a model, possibly with other coefficients than the planner's (`true_model`); `pybullet_scenes` renders the camera images, `hallway` has the LiDAR of the F1/10 car | the solver |
 | `perception` | `ModelSensor` (the model's measurement equation), `DinoPerception` (images through DINOv2 and a trained head), `LidarPerception` (LiDAR scans through a trained network), and the learned noise bounds | the solver |
@@ -62,7 +62,7 @@ The code is one package, `vision_sls`, in `src/vision_sls`. Each part has one jo
 | `evaluation` | `Evaluator` runs the rollouts as one batch, gives each policy only what it observes, and measures success and constraint violations | which simulator, network or policy |
 | `experiments` | the problems of the paper (`scenarios.py`), the components and planners by name (`components.py`, `planners.py`), the runner, sweeps and run records | |
 
-Three smaller parts have what several others share: `geometry` (Minkowski sums, rotations), `plotting` (what the figures have in common; the scripts of the figures are in `expe`) and `settings` (YAML files in which an unknown or repeated setting is an error).
+Four smaller parts have what several others share: `contracts` (what can be declared and checked, see below), `geometry` (Minkowski sums, rotations), `plotting` (what the figures have in common; the scripts of the figures are in `expe`) and `settings` (YAML files in which an unknown or repeated setting is an error).
 
 `expe/hardware/train_observability.py` shows how to train a perception network for another robot: choose or add its layers in `ARCHITECTURES` of `perception/networks.py`, describe the data and the optimizer in a settings file such as `expe/hardware/config/learn_model.yaml`, and pass a loss to `train_network`. A loss is any function of the network and a batch.
 
@@ -73,6 +73,7 @@ To add a component, write a class that follows its interface and add an entry to
 
 import numpy as np
 
+from vision_sls.contracts import RobotNeeds, coordinates
 from vision_sls.experiments import main
 from vision_sls.experiments.components import CONTROLLERS, ControllerEntry
 from vision_sls.interfaces import Information
@@ -80,6 +81,7 @@ from vision_sls.interfaces import Information
 
 class ProportionalPolicy:
     information = Information(observes=frozenset({"measurement"}), knows=frozenset({"plan", "model"}))
+    needs = RobotNeeds(coordinates(None, x="m", y="m"), coordinates(None, vx="m/s", vy="m/s"))  # all in one frame
 
     def __init__(self, plan, C, num_envs, gain=0.5):
         self.plan, self.C, self.gain = plan, C, gain
@@ -97,7 +99,7 @@ class ProportionalPolicy:
 
 CONTROLLERS["proportional"] = ControllerEntry(
     lambda scenario, plan, num_envs, simulator: ProportionalPolicy(plan, scenario.model.C, num_envs),
-    ProportionalPolicy.information)
+    ProportionalPolicy.information, needs=ProportionalPolicy.needs)
 
 if __name__ == "__main__":
     raise SystemExit(main())
@@ -107,15 +109,59 @@ Its name then works like the others: on the command line, in an experiment file 
 
 | Dictionary | An entry has a function of | What it declares |
 | --- | --- | --- |
-| `CONTROLLERS` in `components.py` | scenario, plan, number of environments, simulator | `information`; `planner`, whose plan it gets: `sls` (ours, the default), `nominal` or `straight` |
+| `CONTROLLERS` in `components.py` | scenario, plan, number of environments, simulator | `information`; `planner`, whose plan it gets: `sls` (ours, the default), `nominal` or `straight`; `needs`, the states and inputs that it finds by their place (default: any robot) |
 | `SIMULATORS` in `components.py` | scenario, model of the simulated robot | `gives`: `state`, `image` or `scan` |
 | `PERCEPTIONS` in `components.py` | scenario, model of the simulated robot | `takes`, what the simulator has to give; `measures`: `output`, the `C x` of the planner (default), or `state` |
-| `PLANNERS` in `planners.py` | scenario, configuration | its `settings()`, which tell when a stored plan is still valid |
+| `PLANNERS` in `planners.py` | scenario, configuration | `needs`, as above. The planner's `settings()` tell when a stored plan is still valid |
 | `SCENARIOS`, `DISTURBANCES` in `scenarios.py` | see there | |
 
-With `available=`, a component tells which scenarios have what it needs. What the components declare is checked before anything is planned: a perception that takes images behind a simulator that gives states, or a controller that needs a camera without one, is an error at the start, not in the middle of a rollout.
+With `available=`, a component tells which scenarios have what it needs. What the components declare is checked before anything is planned, see [the contracts](#contracts-between-the-components).
 
 Every controller goes through the same two steps, planning and rollouts. It only names its planner, so the runner and the sweep treat ours and the baselines alike: they store the plan with its record, reuse it while its settings are the same, and refuse it otherwise.
+
+### Contracts between the components
+
+A wrong combination should be an error that names both sides, as early as possible: a plan takes seconds to hours. This is what is written down in the code, and when it is checked:
+
+| Contract | Where | When it is checked |
+| --- | --- | --- |
+| Methods and their arguments | `Protocol` classes in `interfaces.py` | by mypy; and when the component is made, before the first step |
+| Names, such as `image` or `output` | `Literal` types in `interfaces.py` | by mypy; and when the entry is written |
+| Settings | frozen dataclasses, strict YAML (`settings.py`) | when the file is read |
+| What a component gives, takes and observes | its entry | before planning |
+| Name, unit and frame of each state and input | `states` and `inputs` of the model | before planning, against the `needs` of the controller, the planner and the camera |
+| Sizes of the model's matrices | `Model.check` | before planning |
+| Shapes in a plan, and that it is for this robot | `Plan`, `components.build` | when the plan is loaded |
+| The matrix `C` that a network was trained for | `C` of the perception | before the first step, against the planner's |
+| Shape and dtype of what passes between components | `STATES`, `INPUTS`, `IMAGE`, `SCAN` in `interfaces.py` | in the rollouts, at the component that takes it |
+
+A model declares its coordinates, and a component that finds entries by their place declares which ones:
+
+```
+# dyn/unicycle.py
+states = coordinates("parking lot", x="m", y="m", heading="rad") + coordinates("body", speed="m/s")
+inputs = coordinates("body", yaw_rate="rad/s", acceleration="m/s^2")
+
+# control/robust_cbf.py: None means one and the same frame, whichever it is
+needs = RobotNeeds(coordinates(None, x="m", y="m"), coordinates(None, vx="m/s", vy="m/s"))
+```
+
+So this baseline cannot drive the 4D car, whose two inputs are not velocities, although the shapes agree. Nor could it drive a robot that takes its velocities in its own frame, since it compares them with the distance to the walls.
+
+What a declaration cannot tell: whether it is true. `tests/test_contracts.py` compares the declared velocities with the dynamics of each model; the other units and frames rest on whoever writes the model. A value out of its range is not noticed either, nor a camera placed differently than when the network was trained.
+
+The alternatives, and why we did not take them:
+
+| Choice here | Alternative | For the alternative | Against it, here |
+| --- | --- | --- | --- |
+| `Protocol` | abstract base class | a missing method fails when the object is made | a policy from another library would have to inherit from us. `implements` in `contracts.py` checks the methods without that |
+| Dataclass with its own checks | Pydantic | types and ranges are checked from the annotations, with good messages | one more dependency, and by default it converts types silently |
+| One YAML file for each experiment | Hydra | combines files, and overrides anything from the command line | the final value is harder to trace; we have one level of files and our own sweep |
+| `Array.check` where two components meet | jaxtyping with beartype | every annotated function is checked, and the shape is part of the signature | two dependencies, and CasADi's symbols go through the same functions as arrays |
+| Declared units and frames, compared once | `pint`, or a type for each frame | every operation is checked, also inside a controller | arrays are wrapped in the inner loop, and CasADi, Numba and PyTorch take only plain ones |
+| Declared by hand, checked before planning | one trial step before planning | nothing to declare, and it finds any error of shape | needs a plan, a window for the camera and the networks; and it does not find wrong units or frames |
+
+The cost is that a new robot has to declare its states and inputs, and that names are shared words: a controller that asks for `heading` does not find it in a model that calls it `theta`.
 
 ### Why dictionaries and not a registry
 

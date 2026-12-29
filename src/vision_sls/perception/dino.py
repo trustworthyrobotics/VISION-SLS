@@ -13,6 +13,7 @@ import numpy as np
 import torch
 import yaml
 
+from vision_sls.interfaces import IMAGE
 from vision_sls.perception.dinov2 import FeatureExtractor
 from vision_sls.perception.networks import HeadSettings, MeasurementHead
 
@@ -47,12 +48,19 @@ class DinoPerception:
         self.extractor = FeatureExtractor(backbone, device)
         self.inference_times: list[float] = []
 
+    @property
+    def C(self) -> np.ndarray | None:
+        """The measurement matrix [ny, nx] that the head was trained for."""
+        matrix = getattr(self.head, "measurement_matrix", None)
+        return None if matrix is None else matrix().detach().cpu().numpy()
+
     def features(self, images: torch.Tensor) -> torch.Tensor:
         return self.extractor(images)
 
     def measure(self, observations: Sequence[np.ndarray], noise: np.ndarray) -> np.ndarray:
         """:param observations: RGB images, [height, width, 3] of uint8"""
         measurements = []
+        IMAGE.check("the perception takes RGB images, but got one", observations[0])  # colours in [0, 1] would pass unnoticed
         for first in range(0, len(observations), self.batch_size):
             images = np.array(observations[first:first + self.batch_size])
             start = time.perf_counter()

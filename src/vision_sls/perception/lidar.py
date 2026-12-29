@@ -8,6 +8,8 @@ import numpy as np
 import torch
 from torch import nn
 
+from vision_sls.interfaces import SCAN
+
 NOISE = 2 / 3  # m, mean of the exponential noise that is added to each distance
 
 
@@ -40,6 +42,7 @@ class LidarPerception:
 
     def measure(self, observations: Sequence[np.ndarray], noise: np.ndarray) -> np.ndarray:
         """:param observations: distances of each environment, [rays]"""
+        SCAN.check("the perception takes LiDAR scans, but got one", observations[0])
         distances = np.stack(observations)
         distances = distances + self.random.exponential(NOISE, distances.shape)
         with torch.no_grad():

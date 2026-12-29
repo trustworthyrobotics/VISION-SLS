@@ -4,6 +4,8 @@ from typing import TypeAlias
 import casadi as ca
 import numpy as np
 
+from vision_sls.contracts import Array, Coordinates
+
 # A state, an input, a disturbance or a measurement: numbers from the simulator (which may come back as a ca.DM), or
 # CasADi's MX symbols from the solver, which differentiates the result. Not SX: CasADi cannot mix it with MX.
 Vector: TypeAlias = np.ndarray | ca.DM | ca.MX
@@ -33,6 +35,8 @@ class Model:
       neither their arguments nor the model.
     """
 
+    states: Coordinates  # name, unit and frame of each entry, which components compare with what they need: RobotNeeds
+    inputs: Coordinates
     dt: float  # time step [s]
     nx: int  # states
     nu: int  # inputs
@@ -49,6 +53,22 @@ class Model:
     C: np.ndarray  # y = C x without noise
     F: np.ndarray
     discretization_method: str = "rk4"  # or "euler"
+
+    def check(self) -> None:
+        """Raise ValueError unless the declared coordinates and all matrices have the sizes nx, nu, ..."""
+        name = type(self).__name__
+        for kind, size in (("states", self.nx), ("inputs", self.nu)):
+            declared = getattr(self, kind, None)
+            if declared is None:
+                raise ValueError(f"{name} does not declare its {kind}: the name, unit and frame of each entry, see Model")
+            if len(declared) != size:
+                raise ValueError(f"{name} declares {len(declared)} {kind}, but has {size}")
+        shapes = {"G": (self.ni, self.nx + self.nu), "g": (self.ni,), "Gf": (self.ni_f, self.nx), "gf": (self.ni_f,),
+                  "C": (self.ny, self.nx), "E": (self.nx, self.nw), "E_init": (self.nx, self.nw), "F": (self.ny, self.nv),
+                  "F_init": (self.ny, self.nv)}
+        for matrix, shape in shapes.items():
+            if hasattr(self, matrix):  # E and F are only there if the noise does not depend on the state
+                Array(shape).check(f"{name}.{matrix}", getattr(self, matrix))
 
     def ode(self, x: Vector, u: Vector, w: Vector) -> Vector:
         """Time derivative of the state."""

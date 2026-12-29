@@ -4,6 +4,7 @@ import casadi as ca
 import matplotlib.pyplot as plt
 import numpy as np
 
+from vision_sls.contracts import coordinates
 from vision_sls.dyn.model import Model, Vector
 
 
@@ -17,6 +18,11 @@ class Quad10d(Model):
     9.81 to hover.
     Frame: world, fixed to the scene, for positions and velocities.
     """
+
+    states = coordinates("world", x="m", y="m", z="m", vx="m/s", vy="m/s", vz="m/s", theta_x="rad", theta_y="rad",
+                         omega_x="rad/s", omega_y="rad/s")
+    # the tilt commands are scaled by n0
+    inputs = coordinates("world", tilt_x="1", tilt_y="1", thrust="m/s^2")  # thrust along z
 
     def __init__(self) -> None:
         self.nx = 10
