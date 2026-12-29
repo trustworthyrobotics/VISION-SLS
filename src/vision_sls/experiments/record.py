@@ -19,7 +19,7 @@ import numpy as np
 
 from vision_sls.control import measured_step
 from vision_sls.experiments.config import ExperimentConfig
-from vision_sls.experiments.scenarios import DISTURBANCES, Scenario, make_scenario
+from vision_sls.experiments.scenarios import DISTURBANCES, Scenario
 from vision_sls.solver.config import SolverConfig
 from vision_sls.solver.qp import SOLVER_OPTIONS
 
@@ -99,7 +99,7 @@ def describe_task(scenario: Scenario, config: ExperimentConfig) -> dict[str, Any
 
 def plan_settings(solver: Mapping[str, Any], problem: Mapping[str, Any]) -> dict[str, Any]:
     """All that a plan depends on, except for the code: two configurations with the same settings have the same plan. From the
-    entries solver and task of a record, or from describe_solver and describe_problem."""
+    entries solver and task of a record, or from the settings of a planner and describe_problem."""
     not_of_the_plan = ("verbose", "save_it_data", "initialization_file")  # the task has the hash of this file
     settings = {"solver": {name: value for name, value in solver.items() if name not in not_of_the_plan},
                 "task": {name: value for name, value in problem.items() if name != "disturbance"}}
@@ -109,11 +109,6 @@ def plan_settings(solver: Mapping[str, Any], problem: Mapping[str, Any]) -> dict
 def describe_solver(config: SolverConfig) -> dict[str, Any]:
     """Every option, not only those that the configuration changes."""
     return {**asdict(config), "qp_options": SOLVER_OPTIONS[config.qp_solver]}
-
-
-def settings_of(config: ExperimentConfig) -> dict[str, Any]:
-    scenario = make_scenario(config)
-    return plan_settings(describe_solver(scenario.solver_config(config)), describe_problem(scenario, config))
 
 
 def hardware() -> dict[str, Any]:

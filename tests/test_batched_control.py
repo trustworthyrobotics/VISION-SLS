@@ -100,7 +100,7 @@ def test_rollouts_are_the_same_with_torch(task, device):
 
 def test_the_controller_can_be_chosen_by_name(task):
     scenario, plan = task
-    assert isinstance(CONTROLLERS["sls-torch"](scenario, plan, 2, None), TorchSLSPolicy)
+    assert isinstance(CONTROLLERS["sls-torch"].make(scenario, plan, 2, None), TorchSLSPolicy)
 
 
 def test_an_invalid_measurement_is_an_error_with_torch(task):

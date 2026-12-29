@@ -107,7 +107,7 @@ def test_local_network_needs_training_and_a_camera(tmp_path, monkeypatch):
     scenario = make_scenario(config)
     registry.resolve(scenario, config)
     with pytest.raises(FileNotFoundError, match="train_head"):
-        registry.PERCEPTIONS["dino-local"](scenario, Unicycle_OF())
+        registry.PERCEPTIONS["dino-local"].make(scenario, Unicycle_OF())
     config = ExperimentConfig(scenario="light-dark", perception="dino-local")
     with pytest.raises(ValueError):
         registry.resolve(make_scenario(config), config)

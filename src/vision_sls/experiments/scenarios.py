@@ -39,7 +39,8 @@ class Scenario:
     simulator: str = "model"
     perception: str = "model"
     assets: str | None = None  # folder in expe with the scene and network files
-    camera: Callable[..., Any] | None = None  # from the assets folder (or None), renders the image at a state
+    camera: Callable[..., Any] | None = None  # from the assets folder (or None), gives what the sensor sees at a state
+    sensor: str = "image"  # what that is: "image" or "scan"
     network: Callable[..., Any] | None = None  # from the assets, the planner's model and maybe a checkpoint, a perception
     state_network: Callable[[Path], Any] | None = None  # from the assets, a perception that measures the state itself
     noise_bound: Callable[[Path], Any] | None = None  # from a file, a noise bound that the model can take instead of its own
@@ -59,7 +60,7 @@ class Scenario:
         return SCP_OF_SLS(self.N, self.Q, self.R, self.model, self.Qf, Q_reg * states, R_reg * inputs, Q_reg_f * states,
                           obstacles=self.obstacles, config=self.solver_config(config))
 
-    def file_names(self, config: ExperimentConfig) -> tuple[str, str]:
+    def file_names(self, config: ExperimentConfig, planner: str = "sls") -> tuple[str, str]:
         """Plan and rollouts, without extension. Rollouts with other components or coefficients than the default
         ones have them in their name, and do not replace those of the paper."""
         if self.default_names and config.variant == "ours" and config.index == 0:
@@ -69,6 +70,8 @@ class Scenario:
             plan, rollouts = f"{self.plan_name}_{run}", f"rollout_{run}"
         if config.noise_bound:  # another plan than with the bound of the paper
             plan, rollouts = (f"{name}_{Path(config.noise_bound).stem}" for name in (plan, rollouts))
+        if planner != "sls":
+            plan = f"{plan}_{planner}"
         chosen = ((config.controller, "sls"), (config.simulator, self.simulator), (config.perception, self.perception),
                   (config.disturbance, None))
         parts = [name for name, default in chosen if name is not None and name != default]
@@ -369,7 +372,7 @@ def f1tenth(index: int = 0) -> Scenario:
                     regularization=(1e6, 1e6, 1e6), x0=np.array([0.0, -5.0, np.pi / 2]), xG=np.array([0.0, 9.0, np.pi / 2]),
                     solver={"H_reg_coef": 1e-6}, sample=sample_across_the_hallway, plan_name="f1tenth",
                     simulate_after_planning=True, simulator="lidar", perception="lidar", assets="f1tenth",
-                    camera=hallway_lidar, network=lidar_network, state_network=lidar_state_network,
+                    camera=hallway_lidar, sensor="scan", network=lidar_network, state_network=lidar_state_network,
                     cbf_target=np.array([6.0, 9.25]))  # in the next hallway, to the right
 
 

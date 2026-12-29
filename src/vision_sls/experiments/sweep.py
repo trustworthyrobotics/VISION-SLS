@@ -21,7 +21,7 @@ from typing import Any
 
 from vision_sls.experiments import components
 from vision_sls.experiments.config import ExperimentConfig
-from vision_sls.experiments.record import describe_task, file_hash, plan_settings, settings_of
+from vision_sls.experiments.record import describe_task, file_hash, plan_settings
 from vision_sls.experiments.runner import PlanningError, experiment_parser, parse, plan, save_rollouts
 from vision_sls.experiments.scenarios import make_scenario, short_hash
 from vision_sls.simulation import true_model
@@ -65,7 +65,7 @@ def grid(base: ExperimentConfig, axes: Sequence[tuple[str, list[Any]]]) -> list[
 
 def plan_name(config: ExperimentConfig) -> str:
     """From all that the plan depends on, defaults too: the same plan has one name, however its settings are written."""
-    return "sweep_plan_" + short_hash(settings_of(config))
+    return "sweep_plan_" + short_hash(components.settings_of(config))
 
 
 def rollout_name(config: ExperimentConfig) -> str:
@@ -81,7 +81,8 @@ def plan_is_stored(config: ExperimentConfig, output: Path) -> bool:
     if not (path.exists() and path.with_suffix(".json").exists()):
         return False
     stored = json.loads(path.with_suffix(".json").read_text())
-    return bool(stored.get("sha256") == file_hash(path) and plan_settings(stored["solver"], stored["task"]) == settings_of(config))
+    settings = plan_settings(stored["solver"], stored["task"])
+    return bool(stored.get("sha256") == file_hash(path) and settings == components.settings_of(config))
 
 
 def simulate(config: ExperimentConfig, output: Path) -> dict[str, float]:
@@ -109,12 +110,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     planned: dict[str, bool] = {}
 
-    def can_run(config: ExperimentConfig) -> bool:
-        return config.controller in components.OWN_PLAN or planned[plan_name(config)]
-
     for _, config in points:
         key = plan_name(config)
-        if key not in planned and config.controller not in components.OWN_PLAN:
+        if key not in planned:
             planned[key] = plan_is_stored(config, output)
             if not planned[key]:
                 try:
@@ -122,7 +120,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     planned[key] = True
                 except PlanningError as error:
                     print(error, file=sys.stderr)
-    runs = [(values, config) for values, config in points if can_run(config)]
+    runs = [(values, config) for values, config in points if planned[plan_name(config)]]
 
     if args.jobs > 1:
         with ProcessPoolExecutor(args.jobs, mp_context=get_context("spawn")) as pool:
@@ -135,13 +133,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         policy = json.loads((output / "data" / f"{rollout_name(config)}.json").read_text())["policy"]
         rows.append({**values, **rate, "observes": " ".join(policy["observes"]) or "-",
                      "knows": " ".join(policy["knows"]) or "-", "rollouts": rollout_name(config),
-                     "plan": "-" if config.controller in components.OWN_PLAN else plan_name(config)})
+                     "plan": plan_name(config)})
     given = {(row["observes"], row["knows"]) for row in rows}
     if len(given) > 1:
         print("warning: the policies of this sweep observe or know different things, see the columns observes and "
               "knows of sweep.csv: " + "; ".join(f"observes {o}, knows {k}" for o, k in sorted(given)), file=sys.stderr)
     rows += [{**values, "plan": plan_name(config), "success_rate": "", "violation_rate": "", "rollouts": "not planned"}
-             for values, config in points if not can_run(config)]
+             for values, config in points if not planned[plan_name(config)]]
     table = output / "sweep.csv"
     with table.open("w", newline="") as file:
         writer = csv.DictWriter(file, fieldnames=[name for name, _ in args.vary]

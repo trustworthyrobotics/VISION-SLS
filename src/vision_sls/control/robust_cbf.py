@@ -21,7 +21,7 @@ class RobustCBFPolicy:
     It measures the state of the car itself, in the coordinates of the model.
     """
 
-    information = Information(observes=frozenset({"measurement"}), knows=frozenset({"model"}))
+    information = Information(observes=frozenset({"measurement"}), knows=frozenset({"model"}), measures="state")
 
     def __init__(self, walls: tuple[float, float], target: np.ndarray, max_speed: np.ndarray, margin: float = 0.35,
                  decay: float = 1.0, gain: float = 1.0):

@@ -11,7 +11,7 @@
 From the policy on, everything has one row per environment: states are [num_envs, nx], and so on.
 
 Each one sees only these interfaces: the solver knows no simulator, network or figure, and a new simulator, network
-or policy is one more class that follows them, registered in vision_sls.experiments.components.
+or policy is one more class that follows them, with an entry in vision_sls.experiments.components.
 
 Policies are Protocols, not base classes: a policy from another library (a PPO or diffusion policy, a network trained
 by imitation) fits as it is, without inheriting from anything here.
@@ -61,6 +61,7 @@ class Planner(Protocol):
 
 
 OBSERVATIONS = ("measurement", "state", "image")  # what a policy can observe, see Information
+MEASURES = ("output", "state")
 
 
 @dataclass(frozen=True)
@@ -69,16 +70,21 @@ class Information:
 
     observes: per step, a subset of OBSERVATIONS. "measurement": y_t, of the state before, as the planner assumes,
         through the perception. "state": the true state x_t. "image": what the camera sees, as the measurement does.
-    knows: beforehand, such as "plan", "model" (equations, constraints), "noise bound".
+    knows: beforehand, such as "plan", "model" (equations, constraints), "noise bound". "renderer": it may render the
+        image of any state, so the simulator has to have a camera.
+    measures: what it takes the measurement for: "output", the C x of the planner's model, or "state", the state itself.
     """
 
     observes: frozenset[str] = frozenset()
     knows: frozenset[str] = frozenset()
+    measures: str = "output"
 
     def __post_init__(self) -> None:
         unknown = set(self.observes) - set(OBSERVATIONS)
         if unknown:
             raise ValueError(f"cannot observe {sorted(unknown)}, choose from {', '.join(OBSERVATIONS)}")
+        if self.measures not in MEASURES:
+            raise ValueError(f"cannot measure the {self.measures!r}, choose from {', '.join(MEASURES)}")
 
     def to_dict(self) -> dict[str, list[str]]:
         return {"observes": sorted(self.observes), "knows": sorted(self.knows)}

@@ -7,8 +7,9 @@ import pytest
 
 from vision_sls.experiments import ExperimentConfig, main, save_rollouts
 from vision_sls.experiments import components as components
+from vision_sls.experiments.components import settings_of
 from vision_sls.experiments.config import VARIANTS
-from vision_sls.experiments.record import describe_task, file_hash, settings_of
+from vision_sls.experiments.record import describe_task, file_hash
 from vision_sls.experiments.runner import parse
 from vision_sls.experiments.scenarios import SCENARIOS, make_scenario
 

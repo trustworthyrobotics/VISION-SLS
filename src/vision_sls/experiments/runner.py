@@ -3,7 +3,6 @@
 import argparse
 import json
 import sys
-import time
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -16,11 +15,9 @@ from vision_sls.experiments import components
 from vision_sls.experiments.compare import differences
 from vision_sls.experiments.config import VARIANTS, ExperimentConfig
 from vision_sls.experiments.record import (
-    describe_solver,
     describe_task,
     file_hash,
     plan_settings,
-    settings_of,
     write_record,
 )
 from vision_sls.experiments.scenarios import DISTURBANCES, SCENARIOS, make_scenario
@@ -28,11 +25,6 @@ from vision_sls.interfaces import Plan
 from vision_sls.simulation import true_model
 
 CONFIGS = Path(__file__).resolve().parents[3] / "expe/configs"
-PLAN_ENTRIES = {"nominal_traj": "primal_x", "nominal_input": "primal_u", "initial_traj": "initial_x",
-                "initial_backoff_x": "initial_backoff_x", "Phi_xx": "Phi_xx_mat", "Phi_ux": "Phi_ux_mat",
-                "Phi_xy": "Phi_xy_mat", "Phi_uy": "Phi_uy_mat", "backoff": "backoff", "backoff_x": "backoff_x",
-                "backoff_f": "backoff_f", "initial_input": "initial_u"}
-
 
 class PlanningError(RuntimeError):
     """There is no plan that can be relied on."""
@@ -43,45 +35,34 @@ class PlanMismatch(ValueError):
 
 
 def plan(config: ExperimentConfig, output: Path = Path("."), name: str | None = None) -> Path:
-    """Solve the experiment. Writes data/<name>.npz, its record and a figure.
+    """Run the planner of the controller. Writes data/<name>.npz, its record and a figure.
 
     Without a usable plan it writes data/<name>.failed.json only, and keeps the files of an earlier run.
     :param name: of the files, by default that of the scenario
     """
     scenario = make_scenario(config)
-    task = describe_task(scenario, config)
-    solver = scenario.make_solver(config)
-    name = name or scenario.file_names(config)[0]
+    task = describe_task(scenario, config)  # before planning: the solver may change the model
+    planner = components.make_planner(scenario, config)
+    settings = planner.settings()
+    name = name or scenario.file_names(config, components.planner_name(config))[0]
     path = output / "data" / f"{name}.npz"
 
-    start = time.perf_counter()
-    solution = solver.solve(scenario.x0, scenario.xG, scenario.obstacles)
-    seconds = time.perf_counter() - start
-    print(f"total runtime: {seconds:.3f}s")
-
-    needs_convergence = scenario.needs_convergence and not solver.config.accept_unconverged
-    usable = solution.converged or (solution.success and not needs_convergence)
-    if usable:
+    found = planner.solve()
+    print(f"total runtime: {found.seconds:.3f}s")
+    usable = found.arrays is not None
+    if found.arrays is not None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        np.savez(path, **{key: np.array(solution[entry]) for key, entry in PLAN_ENTRIES.items()})
-    write_record(path.with_suffix(".json" if usable else ".failed.json"), config, solver=describe_solver(solver.config),
-                 task=task, status=solution.status.value,
-                 iterations=None if solution.iterations is None else solution.iterations + 1, cost=solution.cost,
-                 cost_nominal=solution.cost_nominal, cost_tube=solution.cost_tube, seconds=round(seconds, 3),
-                 reason=solution.reason, feasible=solution.feasible, dynamics_error=solution.dynamics_error,
-                 max_constraint_violation=solution.max_constraint_violation, tube_converged=solution.tube_converged,
+        np.savez(path, **found.arrays)
+    write_record(path.with_suffix(".json" if usable else ".failed.json"), config, solver=settings, task=task,
+                 status=found.status, reason=found.reason, seconds=round(found.seconds, 3), **found.record,
                  sha256=file_hash(path) if usable else None)
     if not usable:
-        reason = f" ({solution.reason})" if solution.reason else ""
-        raise PlanningError(f"{name}: plan not saved, the solver stopped with status {solution.status.value}{reason}")
-    if not solution.feasible:
-        print(f"warning: {name} is not feasible: dynamics error {solution.dynamics_error:.1e}, constraint violation "
-              f"{solution.max_constraint_violation:.1e}", file=sys.stderr)
-
-    if scenario.plot:
-        from vision_sls.experiments.plot import plot_plan
-
-        plot_plan(scenario.model, solution, scenario.obstacles, name, output / "imgs" / f"{name}.png")
+        reason = f" ({found.reason})" if found.reason else ""
+        raise PlanningError(f"{name}: plan not saved, the solver stopped with status {found.status}{reason}")
+    if found.warning:
+        print(f"warning: {name} {found.warning}", file=sys.stderr)
+    if found.draw is not None:
+        found.draw(name, output / "imgs" / f"{name}.png")
     return path
 
 
@@ -94,7 +75,7 @@ def check_plan(path: Path, config: ExperimentConfig) -> None:
         return
     if stored["sha256"] != file_hash(path):
         raise PlanMismatch(f"{path} is not the plan that {record.name} describes: plan again")
-    found = differences(plan_settings(stored["solver"], stored["task"]), settings_of(config), ("solver", "task"))
+    found = differences(plan_settings(stored["solver"], stored["task"]), components.settings_of(config), ("solver", "task"))
     if found:
         raise PlanMismatch(f"{path} was made with other settings, plan again or change these: "
                          + "; ".join(f"{name} is {old} in the plan, {new} now" for name, old, new in found))
@@ -110,13 +91,11 @@ def save_rollouts(config: ExperimentConfig, output: Path = Path("."), name: str 
     """
     scenario = make_scenario(config)
     sample = components.disturbance(scenario, config)
-    default_plan, default_name = scenario.file_names(config)
+    default_plan, default_name = scenario.file_names(config, components.planner_name(config))
     plan_path, path = output / "data" / f"{plan_name or default_plan}.npz", output / "data" / f"{name or default_name}.npz"
     names = components.resolve(scenario, config)
-    own_plan = components.OWN_PLAN.get(names["controller"])
-    stored = Plan.load(plan_path) if own_plan is None else own_plan(scenario)
-    if own_plan is None:
-        check_plan(plan_path, config)
+    stored = Plan.load(plan_path)
+    check_plan(plan_path, config)
     task = describe_task(scenario, config)
     policy, simulator, perception = components.build(scenario, config, stored)
     frame_dir = output / ("video_frames" if config.variant == "ours" else "video_frames_" + config.variant)
@@ -157,7 +136,7 @@ def save_rollouts(config: ExperimentConfig, output: Path = Path("."), name: str 
     rates = evaluator.metrics(result["rollout_states"])
     write_record(path.with_suffix(".json"), config, components=names, policy=policy.information.to_dict(),
                  task=task, metrics=evaluator.definition(), perception=provenance, **rates,
-                 **statistics, plan_sha256=file_hash(plan_path) if own_plan is None else None, sha256=file_hash(path))
+                 **statistics, plan_sha256=file_hash(plan_path), sha256=file_hash(path))
     print(f"test {config.index}")
     print(f"success rate: {rates['success_rate']:.2%}")
     print(f"constraint violation rate: {rates['violation_rate']:.2%}")
@@ -233,14 +212,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = experiment_parser()
     config, output = parse(argv, parser)
     args = parser.parse_args(argv)
-    simulate_only = args.simulate_only or config.controller in components.OWN_PLAN
-    if not simulate_only:
+    if not args.simulate_only:
         try:
             plan(config, output)
         except PlanningError as error:
             print(error, file=sys.stderr)
             return 1
-    if (simulate_only or make_scenario(config).simulate_after_planning) and config.rollouts:
+    if (args.simulate_only or make_scenario(config).simulate_after_planning) and config.rollouts:
         try:
             save_rollouts(config, output=output, video=args.video)
         except PlanMismatch as error:

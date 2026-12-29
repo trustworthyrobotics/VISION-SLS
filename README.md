@@ -72,13 +72,15 @@ Each run writes its plan, its rollouts and a record of its configuration in `dat
 
 Compare perception-based output-feedback controllers on the same task, under the same noise:
 
-| To add | Write | Register it in |
+| To add | Write | Add an entry to |
 | --- | --- | --- |
-| Robot: dynamics, measurement equation, limits, noise | a `Model` in `src/vision_sls/dyn`, such as `light_dark_of.py` | |
-| Experiment: start, goal, horizon, costs, obstacles | a `Scenario` in `src/vision_sls/experiments/scenarios.py` | `SCENARIOS`, same file |
-| Controller | a class in `src/vision_sls/control` with `information` (what it observes and knows), `reset(env_ids)` and `act(observations)` | `CONTROLLERS` in `src/vision_sls/experiments/components.py`; `OWN_PLAN` too if it does not follow our plan |
-| Simulator | a class in `src/vision_sls/simulation` | `SIMULATORS` in `components.py` |
-| Perception | a class in `src/vision_sls/perception` | `PERCEPTIONS` in `components.py` |
+| Robot: dynamics, measurement equation, limits, noise | a `Model`, such as `src/vision_sls/dyn/light_dark_of.py` | |
+| Experiment: start, goal, horizon, costs, obstacles | a function that returns a `Scenario`, such as `light_dark` in `src/vision_sls/experiments/scenarios.py` | `SCENARIOS`, same file |
+| Controller | a class with `information` (what it observes and knows), `reset(env_ids)` and `act(observations)` | `CONTROLLERS` in `src/vision_sls/experiments/components.py` |
+| Simulator | a class with `initial_state`, `step`, `observe` and `close` | `SIMULATORS`, same file |
+| Perception | a class with `measure(observations, noise)` | `PERCEPTIONS`, same file |
+
+The entry can also be in a script of your own, so that this repository stays unchanged. [The code](docs/code.md) has a complete example.
 
 A sweep then runs the controllers side by side and writes the success and violation rates of each in `sweep.csv`, here for ours and the plan without feedback:
 

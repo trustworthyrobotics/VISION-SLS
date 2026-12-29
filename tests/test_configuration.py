@@ -8,7 +8,8 @@ import pytest
 
 from vision_sls.dyn.light_dark_of import LightDark_OF
 from vision_sls.experiments import ExperimentConfig, scenarios
-from vision_sls.experiments.record import coefficients, describe_task, settings_of
+from vision_sls.experiments.components import settings_of
+from vision_sls.experiments.record import coefficients, describe_task
 from vision_sls.experiments.runner import main, parse
 from vision_sls.experiments.scenarios import SCENARIOS, make_scenario
 from vision_sls.experiments.sweep import plan_name, rollout_name

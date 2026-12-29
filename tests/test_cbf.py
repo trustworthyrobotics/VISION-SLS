@@ -11,14 +11,20 @@ import pytest
 
 from vision_sls.control.cbf import LearnedCBFPolicy, NominalPlanner
 from vision_sls.evaluation import Evaluator
-from vision_sls.experiments import ExperimentConfig, components, main
+from vision_sls.experiments import ExperimentConfig, components, main, planners
 from vision_sls.experiments import sweep as sweeps
+from vision_sls.experiments.record import file_hash
 from vision_sls.experiments.scenarios import make_scenario, parking_lot
-from vision_sls.interfaces import Policy
+from vision_sls.interfaces import Plan, Policy
 from vision_sls.perception import ModelSensor
 from vision_sls.simulation import ModelSimulator
+from vision_sls.solver.SCP_OF_SLS import SCP_OF_SLS
 
 ROOT = Path(__file__).parents[1]
+
+
+def nominal_plan(scenario):
+    return Plan.from_mapping(planners.IPOPTPlanner(scenario, None).solve().arrays)
 
 
 def script(name):
@@ -35,7 +41,7 @@ def exact_distance(scenario):
 
 def make_policy(scenario, num_envs, distance, **options):
     planner = NominalPlanner(scenario.model, scenario.N, scenario.xG, scenario.obstacles, **scenario.cbf_planner)
-    return LearnedCBFPolicy(components._nominal_plan(scenario), scenario.model, planner, distance, num_envs, **options)
+    return LearnedCBFPolicy(nominal_plan(scenario), scenario.model, planner, distance, num_envs, **options)
 
 
 @pytest.fixture(scope="module")
@@ -90,7 +96,7 @@ def test_without_a_safe_input_it_gives_up(scenario):
 
 def test_rollouts_do_not_depend_on_the_others():
     scenario = parking_lot(9)
-    plan = components._nominal_plan(scenario)
+    plan = nominal_plan(scenario)
 
     def run(count):
         evaluator = Evaluator(scenario.model, scenario.sample, scenario.obstacles)
@@ -208,18 +214,27 @@ def no_window(monkeypatch):
 
 
 def test_it_runs_without_a_plan_of_ours(no_window, tmp_path, monkeypatch):
-    config = ["--config", str(ROOT / "expe/configs/cbf.yaml")]
-    assert main([*config, "parking-lot", "--rollouts", "2", "--output", str(tmp_path)]) == 0
-    record = json.loads((tmp_path / "data/rollout_0_cbf_model.json").read_text())
-    assert record["policy"]["observes"] == ["state"] and record["plan_sha256"] is None
-
     def no_plan(*args, **kwargs):
         raise AssertionError("planned")
 
-    monkeypatch.setattr(sweeps, "plan", no_plan)
-    assert sweeps.main([*config, "parking-lot", "--rollouts", "2", "--vary", "index=0,3", "--output", str(tmp_path / "sweep")]) == 0
+    monkeypatch.setattr(SCP_OF_SLS, "solve", no_plan)
+    config = ["--config", str(ROOT / "expe/configs/cbf.yaml"), "--rollouts", "2"]
+    for step in ([], ["--simulate-only"]):  # as for every controller
+        assert main([*config, "--output", str(tmp_path), *step]) == 0
+    record = json.loads((tmp_path / "data/rollout_0_cbf_model.json").read_text())
+    assert record["policy"]["observes"] == ["state"]
+    assert record["plan_sha256"] == file_hash(tmp_path / "data/unicycle_of_perception_0_nominal.npz")
+
+    assert sweeps.main([*config, "--vary", "index=0,3", "--output", str(tmp_path / "sweep")]) == 0
     with (tmp_path / "sweep/sweep.csv").open() as file:
-        assert [row["plan"] for row in csv.DictReader(file)] == ["-", "-"]
+        assert len({row["plan"] for row in csv.DictReader(file)}) == 2
+
+
+def test_no_trajectory_is_a_planning_error(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(planners.NominalPlanner, "solve", lambda self, x0: None)
+    assert main(["--config", str(ROOT / "expe/configs/cbf.yaml"), "--output", str(tmp_path)]) == 1
+    assert "IPOPT finds no nominal trajectory" in capsys.readouterr().err
+    assert not list(tmp_path.glob("data/*.npz"))
 
 
 def test_the_stored_network_loads():

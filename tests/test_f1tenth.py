@@ -98,7 +98,7 @@ def test_network_stays_within_the_assumed_noise():
     ("parking-lot", {"simulator": "lidar"}), ("light-dark", {"perception": "lidar"})])
 def test_other_sensors_are_rejected(scenario, choice):
     config = ExperimentConfig(scenario, **choice)
-    with pytest.raises(ValueError, match="has no|needs the simulator"):
+    with pytest.raises(ValueError, match="has no|takes scans, but the simulator"):
         components.resolve(make_scenario(config), config)
 
 

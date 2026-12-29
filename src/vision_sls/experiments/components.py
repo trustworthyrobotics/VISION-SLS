@@ -1,24 +1,57 @@
-"""The registry: which policy (controller), simulator and perception a configuration names. Add new ones here."""
+"""The controllers, simulators and perceptions that a configuration can name, and how it puts them together.
+
+Each kind has one dictionary, with all its names and what each component needs and gives. To add a component, add an entry.
+docs/code.md tells why these are dictionaries and not a registry with decorators.
+"""
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import numpy as np
-
 from vision_sls.control import OpenLoopPolicy, SLSPolicy
-from vision_sls.control.cbf import LearnedCBFPolicy, NominalPlanner
+from vision_sls.control.cbf import LearnedCBFPolicy
 from vision_sls.control.robust_cbf import RobustCBFPolicy
 from vision_sls.evaluation import Sampler
 from vision_sls.experiments.config import ExperimentConfig
-from vision_sls.experiments.scenarios import DISTURBANCES, Scenario
-from vision_sls.interfaces import Perception, Plan, Policy, Simulator
+from vision_sls.experiments.planners import PLANNERS, ExperimentPlanner, nominal_planner
+from vision_sls.experiments.record import describe_problem, plan_settings
+from vision_sls.experiments.scenarios import DISTURBANCES, Scenario, make_scenario
+from vision_sls.interfaces import Information, Perception, Plan, Policy, Simulator
 from vision_sls.perception import ModelSensor
 from vision_sls.simulation import ModelSimulator, true_model
 
 ROOT = Path(__file__).resolve().parents[3]  # the repository: scenes and networks are in expe/<scenario>
 CBF_NETWORK = ROOT / "expe/learned_cbf/checkpoints/distance.pt"
 LOCAL_NETWORKS = ROOT / "expe/rendering/checkpoints"
+
+
+def always(scenario: Scenario) -> bool:
+    return True
+
+
+@dataclass(frozen=True)
+class ControllerEntry:
+    # from the experiment, the plan, the number of environments and the simulator, whose camera a policy may use as a renderer
+    make: Callable[[Scenario, Plan, int, Simulator], Policy]
+    information: Information  # of the policy, so that a wrong combination is an error before anything is planned
+    planner: str = "sls"  # which plan the policy gets, a name in PLANNERS
+    available: Callable[[Scenario], bool] = always  # whether a scenario has what the component needs
+
+
+@dataclass(frozen=True)
+class SimulatorEntry:
+    make: Callable[[Scenario, Any], Simulator]  # from the experiment and the simulated robot's model
+    gives: str  # what observe returns: "state", "image" or "scan"
+    available: Callable[[Scenario], bool] = always
+
+
+@dataclass(frozen=True)
+class PerceptionEntry:
+    make: Callable[[Scenario, Any], Perception]  # from the experiment and the simulated robot's model
+    takes: str  # what the simulator has to give
+    measures: str = "output"  # the C x of the planner's model, or "state", as in Information.measures
+    available: Callable[[Scenario], bool] = always
 
 
 def assets(scenario: Scenario) -> Path:
@@ -30,30 +63,62 @@ def assets(scenario: Scenario) -> Path:
     return folder
 
 
+# what a scenario has to have
+
+def renders_images(scenario: Scenario) -> bool:
+    return scenario.camera is not None and scenario.sensor == "image"
+
+
+def has_lidar(scenario: Scenario) -> bool:
+    return scenario.camera is not None and scenario.sensor == "scan"
+
+
+def sees_images(scenario: Scenario) -> bool:
+    return scenario.network is not None and scenario.sensor == "image"
+
+
+def sees_scans(scenario: Scenario) -> bool:
+    return scenario.network is not None and scenario.sensor == "scan"
+
+
+def has_state_network(scenario: Scenario) -> bool:
+    return scenario.state_network is not None
+
+
+def has_cbf_planner(scenario: Scenario) -> bool:
+    return scenario.cbf_planner is not None
+
+
+def has_cbf_target(scenario: Scenario) -> bool:
+    return scenario.cbf_target is not None
+
+
 def camera(scenario: Scenario) -> Any:
     """The scenario's PyBullet camera, from its scene files if it has any."""
-    if scenario.camera is None or scenario.simulator == "lidar":
+    if scenario.camera is None or scenario.sensor != "image":
         raise ValueError("this experiment has no PyBullet scene")
     return scenario.camera(assets(scenario) if scenario.assets else None)
 
 
 def _pybullet(scenario: Scenario, model: Any) -> Simulator:
+    """The model's equations; the sensor is a camera in a rendered scene."""
     return ModelSimulator(model, camera=camera(scenario))
 
 
 def _lidar(scenario: Scenario, model: Any) -> Simulator:
-    assert scenario.camera is not None  # see resolve
+    """The model's equations; the sensor measures the distances to the walls of the hallway."""
+    assert scenario.camera is not None  # see available
     return ModelSimulator(model, camera=scenario.camera(assets(scenario)))
 
 
 def _network(scenario: Scenario, model: Any) -> Perception:
-    if scenario.network is None:
-        raise ValueError("this experiment has no perception network")
+    assert scenario.network is not None  # see available
     return scenario.network(assets(scenario), scenario.model)
 
 
 def _local_network(scenario: Scenario, model: Any) -> Perception:
-    assert scenario.network is not None  # see resolve
+    """The same, with a head trained on the images of this computer: see expe/rendering."""
+    assert scenario.network is not None  # see available
     checkpoint = LOCAL_NETWORKS / f"{scenario.assets}.pt"
     if not checkpoint.is_file():
         raise FileNotFoundError(f"{checkpoint} not found: train it with expe/rendering/train_head.py")
@@ -61,111 +126,117 @@ def _local_network(scenario: Scenario, model: Any) -> Perception:
 
 
 def _state_network(scenario: Scenario, model: Any) -> Perception:
-    assert scenario.state_network is not None  # see resolve
+    """Trained to measure the state itself instead of the planner's C x."""
+    assert scenario.state_network is not None  # see available
     return scenario.state_network(assets(scenario))
 
 
-# from the experiment and the simulated robot's model
-SIMULATORS: dict[str, Callable[[Scenario, Any], Simulator]] = {
-    "model": lambda scenario, model: ModelSimulator(model),  # the model's equations, observes the state
-    "pybullet": _pybullet,  # the model's equations, observes a rendered image
-    "lidar": _lidar,  # the model's equations, observes the distances to the walls of the hallway
-}
-PERCEPTIONS: dict[str, Callable[[Scenario, Any], Perception]] = {
-    "model": lambda scenario, model: ModelSensor(model),  # the model's measurement equation
-    "dino": _network,  # DINOv2 and a trained head, on images
-    "dino-local": _local_network,  # the same, with a head trained on the images of this computer: see expe/rendering
-    "lidar": _network,  # a trained network, on LiDAR scans
-    "lidar-state": _state_network,  # the same, trained to measure the state itself instead of the planner's C x
-}
-
-
 def _torch_sls(scenario: Scenario, plan: Plan, num_envs: int, simulator: Simulator) -> Policy:
+    """The same on a GPU, if there is one."""
     from vision_sls.control.torch_sls import TorchSLSPolicy  # only when asked for: torch is optional
 
     return TorchSLSPolicy(plan, scenario.model.C, num_envs)
 
 
-def _nominal_planner(scenario: Scenario) -> NominalPlanner:
-    assert scenario.cbf_planner is not None and scenario.xG is not None  # see resolve
-    return NominalPlanner(scenario.model, scenario.N, scenario.xG, scenario.obstacles, **scenario.cbf_planner)
-
-
 def _cbf(scenario: Scenario, plan: Plan, num_envs: int, simulator: Simulator) -> Policy:
+    """The learned CBF baseline."""
     from vision_sls.control.torch_sls import default_device
     from vision_sls.perception.distance import DistanceNetwork, ObstacleDistance
     device = default_device()
     distance = ObstacleDistance(simulator.camera, DistanceNetwork.load(CBF_NETWORK, device), device)  # type: ignore[attr-defined]
-    return LearnedCBFPolicy(plan, scenario.model, _nominal_planner(scenario), distance, num_envs)
+    return LearnedCBFPolicy(plan, scenario.model, nominal_planner(scenario), distance, num_envs)
 
 
 def _robust_cbf(scenario: Scenario, **options: float) -> Policy:
-    assert scenario.cbf_target is not None  # see resolve
+    assert scenario.cbf_target is not None  # see available
     m = scenario.model
     return RobustCBFPolicy((-m.g[m.nx + m.nu], m.g[0]), scenario.cbf_target, m.g[m.nx : m.nx + m.nu], **options)
 
 
-# from the experiment, the plan, the number of environments and the simulator, whose camera a policy may use as a
-# renderer; see interfaces.Policy
-CONTROLLERS: dict[str, Callable[[Scenario, Plan, int, Simulator], Policy]] = {
-    "sls": lambda scenario, plan, num_envs, _: SLSPolicy(plan, scenario.model.C, num_envs),
-    "sls-torch": _torch_sls,  # the same on a GPU, if there is one
-    "open-loop": lambda scenario, plan, num_envs, _: OpenLoopPolicy(plan, num_envs),
-    "cbf": _cbf,  # the learned CBF baseline
-    "robust-cbf": lambda scenario, *_: _robust_cbf(scenario),  # the baseline of the F1/10 car
-    "vanilla-cbf": lambda scenario, *_: _robust_cbf(scenario, margin=0.0),  # the same, but it trusts its measurements
+SIMULATORS: dict[str, SimulatorEntry] = {
+    # the model's equations; the sensor gives the state
+    "model": SimulatorEntry(lambda scenario, model: ModelSimulator(model), gives="state"),
+    # the same; the sensor is a camera in a rendered scene
+    "pybullet": SimulatorEntry(_pybullet, gives="image", available=renders_images),
+    # the same; the sensor measures the distances to the walls of the hallway
+    "lidar": SimulatorEntry(_lidar, gives="scan", available=has_lidar),
+}
+PERCEPTIONS: dict[str, PerceptionEntry] = {
+    # the model's measurement equation
+    "model": PerceptionEntry(lambda scenario, model: ModelSensor(model), takes="state"),
+    # DINOv2 and a trained head
+    "dino": PerceptionEntry(_network, takes="image", available=sees_images),
+    # the same, with a head trained on the images of this computer: see expe/rendering
+    "dino-local": PerceptionEntry(_local_network, takes="image", available=sees_images),
+    # a trained network
+    "lidar": PerceptionEntry(_network, takes="scan", available=sees_scans),
+    # the same, trained to measure the state itself instead of the planner's C x
+    "lidar-state": PerceptionEntry(_state_network, takes="scan", measures="state", available=has_state_network),
+}
+CONTROLLERS: dict[str, ControllerEntry] = {
+    "sls": ControllerEntry(lambda scenario, plan, num_envs, _: SLSPolicy(plan, scenario.model.C, num_envs), SLSPolicy.information),
+    # the same on a GPU, if there is one
+    "sls-torch": ControllerEntry(_torch_sls, SLSPolicy.information),
+    "open-loop": ControllerEntry(lambda scenario, plan, num_envs, _: OpenLoopPolicy(plan, num_envs), OpenLoopPolicy.information),
+    # the learned CBF baseline
+    "cbf": ControllerEntry(_cbf, LearnedCBFPolicy.information, planner="nominal", available=has_cbf_planner),
+    # the baseline of the F1/10 car
+    "robust-cbf": ControllerEntry(lambda scenario, *_: _robust_cbf(scenario), RobustCBFPolicy.information,
+                                  planner="straight", available=has_cbf_target),
+    # the same, but it trusts its measurements
+    "vanilla-cbf": ControllerEntry(lambda scenario, *_: _robust_cbf(scenario, margin=0.0), RobustCBFPolicy.information,
+                                   planner="straight", available=has_cbf_target),
 }
 
 
-def _nominal_plan(scenario: Scenario) -> Plan:
-    """A nominal trajectory without feedback."""
-    solution = _nominal_planner(scenario).solve(scenario.x0)
-    if solution is None:
-        raise ValueError("IPOPT finds no nominal trajectory")
-    return _without_feedback(scenario, *solution)
-
-
-def _straight_plan(scenario: Scenario) -> Plan:
-    """At constant speed from the start to the goal, for a model whose first inputs are its velocity."""
-    assert scenario.xG is not None
-    share = np.linspace(0, 1, scenario.N + 1)
-    states = scenario.x0[:, None] + (scenario.xG - scenario.x0)[:, None] * share
-    velocity = (scenario.xG - scenario.x0)[: scenario.model.nu] / (scenario.N * scenario.model.dt)
-    return _without_feedback(scenario, states, np.tile(velocity[:, None], scenario.N))
-
-
-def _without_feedback(scenario: Scenario, x: np.ndarray, u: np.ndarray) -> Plan:
-    states, inputs, measurements = ((scenario.N + 1) * size for size in (scenario.model.nx, scenario.model.nu, scenario.model.ny))
-    return Plan(x, u, np.eye(states), np.zeros((inputs, states)), np.zeros((states, measurements)),
-                np.zeros((inputs, measurements)))
-
-
-# controllers that make their own plan, and need none of ours
-OWN_PLAN: dict[str, Callable[[Scenario], Plan]] = {
-    "cbf": _nominal_plan, "robust-cbf": _straight_plan, "vanilla-cbf": _straight_plan}
-
-
 def resolve(scenario: Scenario, config: ExperimentConfig) -> dict[str, str]:
-    """Names of the controller, simulator and perception: those of the configuration, else of the experiment."""
+    """Names of the controller, simulator and perception: those of the configuration, else of the experiment.
+
+    Raises ValueError if the scenario lacks one of them, or if they do not fit together, before anything is planned.
+    """
     names = {"controller": config.controller, "simulator": config.simulator or scenario.simulator,
              "perception": config.perception or scenario.perception}
-    for kind, registry in (("controller", CONTROLLERS), ("simulator", SIMULATORS), ("perception", PERCEPTIONS)):
-        if names[kind] not in registry:
-            raise ValueError(f"unknown {kind} {names[kind]!r}, choose from {', '.join(registry)}")
-    for kind, default in (("simulator", scenario.simulator), ("perception", scenario.perception)):
-        if names[kind] != "model" and names[kind].startswith("lidar") != (default == "lidar"):
+    entries: tuple[tuple[str, dict[str, Any]], ...] = (
+        ("controller", CONTROLLERS), ("simulator", SIMULATORS), ("perception", PERCEPTIONS))
+    for kind, known in entries:
+        if names[kind] not in known:
+            raise ValueError(f"unknown {kind} {names[kind]!r}, choose from {', '.join(known)}")
+        if not known[names[kind]].available(scenario):
             raise ValueError(f"{config.scenario} has no {kind} {names[kind]!r}")
-    if names["perception"].startswith("lidar") and names["simulator"] != "lidar":
-        raise ValueError(f"the perception {names['perception']} needs the simulator lidar")
-    if (names["controller"] in ("robust-cbf", "vanilla-cbf")) != (names["perception"] == "lidar-state"):
-        raise ValueError("the controllers robust-cbf and vanilla-cbf, and only they, need the perception lidar-state")
-    if names["perception"] == "dino-local" and scenario.perception != "dino":
-        raise ValueError(f"{config.scenario} has no perception through DINOv2")
-    if names["controller"] == "cbf" and (scenario.cbf_planner is None or names["simulator"] != "pybullet"):
-        raise ValueError("the controller cbf is for the parking lot, with the simulator pybullet")
+    check_contract(**names)
+    if CONTROLLERS[names["controller"]].planner not in PLANNERS:
+        raise ValueError(f"the controller {names['controller']} names an unknown planner, choose from {', '.join(PLANNERS)}")
     if config.disturbance is not None and config.disturbance not in DISTURBANCES:
         raise ValueError(f"unknown disturbance {config.disturbance!r}, choose from {', '.join(DISTURBANCES)}")
     return names
+
+
+def check_contract(controller: str, simulator: str, perception: str) -> None:
+    """Raise ValueError unless the simulator and the perception give the controller what its information declares."""
+    needs, gives, sensor = CONTROLLERS[controller].information, SIMULATORS[simulator].gives, PERCEPTIONS[perception]
+    if "measurement" in needs.observes:
+        if sensor.takes != gives:
+            raise ValueError(f"the perception {perception} takes {sensor.takes}s, but the simulator {simulator} gives {gives}s")
+        if sensor.measures != needs.measures:
+            raise ValueError(f"the controller {controller} needs measurements of the {needs.measures}, but the perception "
+                             f"{perception} measures the {sensor.measures}")
+    if ("image" in needs.observes or "renderer" in needs.knows) and gives != "image":
+        raise ValueError(f"the controller {controller} needs images, but the simulator {simulator} gives {gives}s")
+
+
+def planner_name(config: ExperimentConfig) -> str:
+    return CONTROLLERS[config.controller].planner
+
+
+def make_planner(scenario: Scenario, config: ExperimentConfig) -> ExperimentPlanner:
+    """The one that the controller names."""
+    return PLANNERS[planner_name(config)](scenario, config)
+
+
+def settings_of(config: ExperimentConfig) -> dict[str, Any]:
+    """All that the plan of this configuration depends on, see record.plan_settings."""
+    scenario = make_scenario(config)
+    return plan_settings(make_planner(scenario, config).settings(), describe_problem(scenario, config))
 
 
 def disturbance(scenario: Scenario, config: ExperimentConfig) -> Sampler:
@@ -182,10 +253,14 @@ def build(scenario: Scenario, config: ExperimentConfig, plan: Plan) -> tuple[Pol
     coefficients of config.true_model."""
     names = resolve(scenario, config)
     model = true_model(scenario.model, config.true_model)
-    simulator = SIMULATORS[names["simulator"]](scenario, model)
+    simulator = SIMULATORS[names["simulator"]].make(scenario, model)
     try:
-        controller = CONTROLLERS[names["controller"]](scenario, plan, config.rollouts, simulator)
-        perception = PERCEPTIONS[names["perception"]](scenario, model)
+        entry = CONTROLLERS[names["controller"]]
+        controller = entry.make(scenario, plan, config.rollouts, simulator)
+        if controller.information != entry.information:
+            raise ValueError(f"the controller {names['controller']} has the entry {entry.information}, but the policy "
+                             f"declares {controller.information}")
+        perception = PERCEPTIONS[names["perception"]].make(scenario, model)
     except BaseException:
         simulator.close()
         raise
