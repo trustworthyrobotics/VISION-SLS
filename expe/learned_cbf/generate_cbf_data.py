@@ -1,5 +1,5 @@
 """Images of the parking lot with the distance to the nearest obstacle, to train the network of the learned CBF:
-python generate_cbf_data.py [--chunks 100] [--jobs 3], opens a PyBullet window per job.
+python expe/learned_cbf/generate_cbf_data.py [--chunks 100] [--jobs 3], opens a PyBullet window per job.
 
 Only the car changes between images, so each is stored as the patch around the car and one background for all: the full
 images can be put together again exactly, from 1 GB instead of 80 GB.

@@ -21,7 +21,7 @@ def runs(tmp_path_factory):
 
     def run(name, *arguments, variant="ours", rollouts=ROLLOUTS):
         output = folder / name
-        assert main(["light-dark", variant, str(rollouts), "--set", "parallel=false", "--output", str(output), *arguments]) == 0
+        assert main(["light-dark", "--variant", variant, "--rollouts", str(rollouts), "--set", "parallel=false", "--output", str(output), *arguments]) == 0
         return next(path for path in (output / "data").glob("rollout*.json"))
 
     return {"ours": run("ours"), "again": run("again"), "short": run("short", rollouts=8),

@@ -1,8 +1,8 @@
 """Test a bound of the car's perception error on images of random states, rendered now: the coverage of Table II.
 
-    python verify_perception.py                                                   # the bound of the planner
-    python verify_perception.py --bound checkpoints/error_bound_3_0.97_0.04_250.npz   # one of train_error_bound.py
-    python verify_perception.py --perception dino-local                           # the network of expe/rendering
+    python expe/parking_lot/verify_perception.py                                                   # the bound of the planner
+    python expe/parking_lot/verify_perception.py --bound expe/parking_lot/checkpoints/error_bound_3_0.97_0.04_250.npz   # one of train_error_bound.py
+    python expe/parking_lot/verify_perception.py --perception dino-local                           # the network of expe/rendering
 
 Opens a PyBullet window. The network of the paper needs images like the original ones: see check_rendering.py.
 """

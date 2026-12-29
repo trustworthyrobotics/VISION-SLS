@@ -1,8 +1,8 @@
 """Fit the bound of the TurtleBot's perception error, for every combination of the settings.
 
-    python train_obs_error_bound.py                      # with linear programs, in seconds
-    python train_obs_error_bound.py --solver mosek       # the mixed-integer program: mosek, gurobi or scipy
-    python train_obs_error_bound.py --degree 2 4 6 --coverage 0.9 0.99 --bias-max 0.02 --plot
+    python expe/hardware/train_obs_error_bound.py                      # with linear programs, in seconds
+    python expe/hardware/train_obs_error_bound.py --solver mosek       # the mixed-integer program: mosek, gurobi or scipy
+    python expe/hardware/train_obs_error_bound.py --degree 2 4 6 --coverage 0.9 0.99 --bias-max 0.02 --plot
 
 The network was trained on most of these images, so the errors on new ones are larger. The hardware plan does not use this
 bound: its noise is constant. Writes checkpoints/turtlebot_error_bound<degree>_<coverage>_<bias max>.npz

@@ -51,21 +51,22 @@ pytest -m "not regression"         # a minute
 
 ## Quick start
 
-From the root of the repository:
+Every experiment runs with the same command, from the root of the repository. An experiment file names the robot, the controller, the simulator and the perception:
 
 ```
 # Light-dark: plan, then 50 rollouts, in seconds
-python -m vision_sls.experiments light-dark
+python -m vision_sls.experiments light-dark --output results/light-dark
 
-# The 4D car, simulated with twice the process noise it was planned for: plan, then simulate
-python -m vision_sls.experiments --config expe/configs/parking-lot-sensitivity.yaml
-python -m vision_sls.experiments --config expe/configs/parking-lot-sensitivity.yaml --simulate-only
+# The 4D car through the PyBullet camera and DINOv2: plan, then 10 rollouts
+# (opens a window; the rates need matching hardware, see above)
+python -m vision_sls.experiments --config expe/configs/revised/parking-lot.yaml --output results/parking-lot
+python -m vision_sls.experiments --config expe/configs/revised/parking-lot.yaml --output results/parking-lot --simulate-only --rollouts 10
 
-# The 4D car through the camera and DINOv2 (opens a PyBullet window; the rates need matching hardware, see above)
-(cd expe/parking_lot && python main_parking_lot.py && python run_parking_lot_dino.py ours 10)
+# The same plan without images: another simulator and perception, nothing else changes
+python -m vision_sls.experiments --config expe/configs/revised/parking-lot.yaml --output results/parking-lot --simulate-only --simulator model --perception model
 ```
 
-Each run writes its plan, its rollouts and a record of its configuration in `data/`.
+Each run writes its plan, its rollouts and a record of its configuration in `data/` of the output folder.
 
 ## Compare your own method
 

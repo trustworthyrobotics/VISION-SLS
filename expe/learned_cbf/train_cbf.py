@@ -1,4 +1,4 @@
-"""Train the network of the learned CBF on the images of generate_cbf_data.py: python train_cbf.py, see --help.
+"""Train the network of the learned CBF on the images of generate_cbf_data.py: python expe/learned_cbf/train_cbf.py, see --help.
 
 The images only differ around the car. So the convolutions run once on the background and, for each image, on the patch
 that differs. That gives the same outputs and gradients as the full images (tests/test_cbf.py), about 5 times faster on an

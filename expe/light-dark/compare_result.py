@@ -1,26 +1,26 @@
-import os
+"""Compare the plans of two runs of light-dark, such as that of the SDP with ours:
+
+    python expe/light-dark/compare_result.py results/light-dark-sdp results/light-dark
+"""
+
+import argparse
+from pathlib import Path
 
 import numpy as np
 
+KEYS = ("nominal_traj", "nominal_input", "backoff")
+ATOL = 2e-3
 
-def _is_close(a, b, rtol=1e-5, atol=1e-3):
-    return a.shape == b.shape and np.allclose(a, b, atol=atol)
 
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("results", type=Path, nargs=2, help="the --output of two runs")
+    first, second = (np.load(folder / "data/light-dark.npz") for folder in parser.parse_args().results)
+    close = {key: first[key].shape == second[key].shape and np.allclose(first[key], second[key], atol=ATOL) for key in KEYS}
+    for key, result in close.items():
+        print(f"{key}: {'close' if result else 'not close'}")
+    print(f"all_close: {all(close.values())}")
 
-def main():
-    base_path = os.path.dirname(__file__)
-    file_a = os.path.join(base_path, "data/light-dark_SDP.npz")
-    file_b = os.path.join(base_path, "data/light-dark.npz")
-
-    data_a = np.load(file_a, mmap_mode="r")
-    data_b = np.load(file_b, mmap_mode="r")
-
-    keys = ("nominal_traj", "nominal_input", "backoff")
-    results = {k: _is_close(data_a[k], data_b[k], atol=2e-3) for k in keys}
-
-    for k in keys:
-        print(f"{k}: {'close' if results[k] else 'not close'}")
-    print(f"all_close: {all(results.values())}")
 
 if __name__ == "__main__":
     main()

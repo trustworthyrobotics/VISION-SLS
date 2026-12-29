@@ -24,7 +24,7 @@ import numpy as np
 from vision_sls.evaluation import Evaluator
 from vision_sls.experiments import components
 from vision_sls.experiments.config import ExperimentConfig
-from vision_sls.experiments.runner import PlanningError, parse, parser_for
+from vision_sls.experiments.runner import PlanningError, experiment_parser, parse
 from vision_sls.experiments.scenarios import make_scenario
 from vision_sls.interfaces import Plan
 
@@ -200,7 +200,7 @@ def report(table: list[dict[str, Any]], dt: float) -> None:
 
 
 def make_parser() -> argparse.ArgumentParser:
-    parser = parser_for()
+    parser = experiment_parser()
     parser.description = __doc__
     parser.formatter_class = argparse.RawDescriptionHelpFormatter
     parser.add_argument("--repeats", type=int, default=3, help="runs, of which the median one is reported, default: 3")

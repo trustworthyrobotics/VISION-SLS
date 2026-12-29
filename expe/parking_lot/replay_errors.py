@@ -3,7 +3,7 @@
 The measurement of a state is C x plus an error of the trained network: the one on the stored DINOv2 features of the
 nearest calibration state. Takes the options of vision_sls.experiments.sweep, for example
 
-    python replay_errors.py --config ../configs/paper/parking-lot.yaml --vary index=0,1,2 --output ../../results/replay
+    python expe/parking_lot/replay_errors.py --config expe/configs/paper/parking-lot.yaml --vary index=0,1,2 --output results/replay
 
 The columns of sweep.csv are those of the other sweeps. Rollouts can run in parallel, with --jobs.
 """

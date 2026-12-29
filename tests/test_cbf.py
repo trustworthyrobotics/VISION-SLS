@@ -209,7 +209,7 @@ def no_window(monkeypatch):
 
 def test_it_runs_without_a_plan_of_ours(no_window, tmp_path, monkeypatch):
     config = ["--config", str(ROOT / "expe/configs/cbf.yaml")]
-    assert main([*config, "parking-lot", "ours", "2", "--output", str(tmp_path)]) == 0
+    assert main([*config, "parking-lot", "--rollouts", "2", "--output", str(tmp_path)]) == 0
     record = json.loads((tmp_path / "data/rollout_0_cbf_model.json").read_text())
     assert record["policy"]["observes"] == ["state"] and record["plan_sha256"] is None
 
@@ -217,7 +217,7 @@ def test_it_runs_without_a_plan_of_ours(no_window, tmp_path, monkeypatch):
         raise AssertionError("planned")
 
     monkeypatch.setattr(sweeps, "plan", no_plan)
-    assert sweeps.main([*config, "parking-lot", "ours", "2", "--vary", "index=0,3", "--output", str(tmp_path / "sweep")]) == 0
+    assert sweeps.main([*config, "parking-lot", "--rollouts", "2", "--vary", "index=0,3", "--output", str(tmp_path / "sweep")]) == 0
     with (tmp_path / "sweep/sweep.csv").open() as file:
         assert [row["plan"] for row in csv.DictReader(file)] == ["-", "-"]
 

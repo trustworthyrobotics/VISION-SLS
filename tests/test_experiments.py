@@ -17,7 +17,7 @@ from vision_sls.experiments.scenarios import SCENARIOS, make_scenario
 def run(tmp_path_factory):
     """One light-dark run, with rollouts."""
     output = tmp_path_factory.mktemp("run")
-    assert main(["light-dark", "ours", "20", "--seed", "7", "--set", "tolerance=0.002", "--output", str(output)]) == 0
+    assert main(["light-dark", "--rollouts", "20", "--seed", "7", "--set", "tolerance=0.002", "--output", str(output)]) == 0
     return output
 
 
@@ -65,13 +65,13 @@ def test_no_plan_is_saved_without_convergence(run, tmp_path):
 
 def test_an_infeasible_plan_is_saved_with_a_warning_if_asked(tmp_path, capsys):
     options = ["--set", "max_iterations=2", "--set", "accept_unconverged=true"]
-    assert main(["light-dark", "ours", "0", *options, "--output", str(tmp_path)]) == 0
+    assert main(["light-dark", "--rollouts", "0", *options, "--output", str(tmp_path)]) == 0
     assert "light-dark is not feasible" in capsys.readouterr().err
     record = json.loads((tmp_path / "data/light-dark.json").read_text())
     assert not record["feasible"] and record["max_constraint_violation"] > 1e-3
 
 
-@pytest.mark.parametrize("arguments", [[], ["unknown"], ["light-dark", "unknown"], ["light-dark", "--set", "tolerance"],
+@pytest.mark.parametrize("arguments", [[], ["unknown"], ["light-dark", "--variant", "unknown"], ["light-dark", "--set", "tolerance"],
                                        ["light-dark", "--index", "-1"]])
 def test_wrong_arguments_are_rejected(arguments, tmp_path):
     with pytest.raises(SystemExit):

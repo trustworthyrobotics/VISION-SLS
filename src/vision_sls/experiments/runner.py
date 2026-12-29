@@ -174,12 +174,11 @@ def option(text: str) -> tuple[str, Any]:
         return key, value
 
 
-def parser_for(scenario: str | None = None) -> argparse.ArgumentParser:
+def experiment_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    if scenario is None:
-        parser.add_argument("scenario", nargs="?", choices=SCENARIOS)
-    parser.add_argument("variant", nargs="?", choices=VARIANTS, help="default: ours")
-    parser.add_argument("rollouts", nargs="?", type=int, help="number of simulations, default: 50")
+    parser.add_argument("scenario", nargs="?", choices=SCENARIOS, help="or --config")
+    parser.add_argument("--variant", choices=VARIANTS, help="default: ours")
+    parser.add_argument("--rollouts", type=int, metavar="COUNT", help="number of simulations, default: 50")
     parser.add_argument("--index", type=int, help="start and goal, default: 0")
     parser.add_argument("--seed", type=int, help="of the disturbances, default: 42")
     parser.add_argument("--set", dest="solver", type=option, action="append", default=[], metavar="NAME=VALUE",
@@ -200,24 +199,20 @@ def parser_for(scenario: str | None = None) -> argparse.ArgumentParser:
     return parser
 
 
-def parse(argv: Sequence[str] | None = None, scenario: str | None = None,
-          parser: argparse.ArgumentParser | None = None, experiment_file: str | None = None
-          ) -> tuple[ExperimentConfig, Path]:
-    """Read the command line. The scripts in expe fix the scenario, and maybe the file in expe/configs to start from."""
-    parser = parser or parser_for(scenario)
+def parse(argv: Sequence[str] | None = None, parser: argparse.ArgumentParser | None = None) -> tuple[ExperimentConfig, Path]:
+    """Read the command line, which overrides the experiment file."""
+    parser = parser or experiment_parser()
     args = parser.parse_args(argv)
 
-    name = scenario or args.scenario
     fields = ("variant", "rollouts", "index", "seed", "noise_bound", "controller", "simulator", "perception", "disturbance")
     changes = {key: value for key in fields if (value := getattr(args, key)) is not None}
     try:
-        file = args.config or (CONFIGS / experiment_file if experiment_file else None)
-        if file:
-            config = ExperimentConfig.load(file)
-            if name and config.scenario != name:
-                parser.error(f"{file} is for {config.scenario}, not {name}")
-        elif name:
-            config = ExperimentConfig(name)
+        if args.config:
+            config = ExperimentConfig.load(args.config)
+            if args.scenario and config.scenario != args.scenario:
+                parser.error(f"{args.config} is for {config.scenario}, not {args.scenario}")
+        elif args.scenario:
+            config = ExperimentConfig(args.scenario)
         else:
             parser.error("give a scenario or --config")
         config = replace(config, **changes, solver={**config.solver, **dict(args.solver)},
@@ -233,29 +228,21 @@ def parse(argv: Sequence[str] | None = None, scenario: str | None = None,
     return config, args.output
 
 
-def main(argv: Sequence[str] | None = None, scenario: str | None = None, simulate_only: bool = False,
-         experiment_file: str | None = None, names: tuple[str, str] | None = None, video: bool = False) -> int:
-    """Plan, then simulate if the experiment does so after planning.
-
-    :param simulate_only: simulate the stored plan instead
-    :param experiment_file: in expe/configs, for the scripts in expe; the command line overrides it
-    :param names: of the plan and rollout files, instead of those of the scenario
-    :param video: images of the first rollout through the scene's camera
-    """
-    parser = parser_for(scenario)
-    config, output = parse(argv, scenario, parser, experiment_file)
+def main(argv: Sequence[str] | None = None) -> int:
+    """Plan, then simulate if the experiment does so after planning. With --simulate-only, simulate the stored plan."""
+    parser = experiment_parser()
+    config, output = parse(argv, parser)
     args = parser.parse_args(argv)
-    simulate_only = simulate_only or args.simulate_only or config.controller in components.OWN_PLAN
-    plan_name, rollout_name = names or (None, None)
+    simulate_only = args.simulate_only or config.controller in components.OWN_PLAN
     if not simulate_only:
         try:
-            plan(config, output, name=plan_name)
+            plan(config, output)
         except PlanningError as error:
             print(error, file=sys.stderr)
             return 1
     if (simulate_only or make_scenario(config).simulate_after_planning) and config.rollouts:
         try:
-            save_rollouts(config, output=output, name=rollout_name, plan_name=plan_name, video=video or args.video)
+            save_rollouts(config, output=output, video=args.video)
         except PlanMismatch as error:
             print(error, file=sys.stderr)
             return 1

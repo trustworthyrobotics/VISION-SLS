@@ -22,7 +22,7 @@ from typing import Any
 from vision_sls.experiments import components
 from vision_sls.experiments.config import ExperimentConfig
 from vision_sls.experiments.record import describe_task, file_hash, plan_settings, settings_of
-from vision_sls.experiments.runner import PlanningError, parse, parser_for, plan, save_rollouts
+from vision_sls.experiments.runner import PlanningError, experiment_parser, parse, plan, save_rollouts
 from vision_sls.experiments.scenarios import make_scenario, short_hash
 from vision_sls.simulation import true_model
 
@@ -89,7 +89,7 @@ def simulate(config: ExperimentConfig, output: Path) -> dict[str, float]:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = parser_for()
+    parser = experiment_parser()
     parser.description = __doc__
     parser.formatter_class = argparse.RawDescriptionHelpFormatter
     parser.add_argument("--vary", type=axis, action="append", default=[], metavar="NAME=V1,V2,...",

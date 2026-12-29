@@ -15,8 +15,8 @@ def main() -> None:
     parser.add_argument("--index", type=int, default=0, help="start and goal")
     args = parser.parse_args()
     use_paper_style(font_size=14, axes_labelsize=18, legend_fontsize=15)
-    plan = DrawnPlan.load(f"data/quad10d_perception_{args.index}.npz")
-    rollouts = DrawnRollouts.load(f"data/rollout_{args.index}.npz")
+    plan = DrawnPlan.load(args.results / f"data/quad10d_perception_{args.index}.npz")
+    rollouts = DrawnRollouts.load(args.results / f"data/rollout_{args.index}.npz")
 
     fig, axes = plt.subplots(5, 2, figsize=(11, 12.5), constrained_layout=True)
     for state, ax in enumerate(axes.flat):
@@ -25,7 +25,7 @@ def main() -> None:
     for ax in axes[-1]:
         ax.set_xlabel("Time step $k$")
     axes[0, 1].legend(loc="upper right")
-    save(fig, "imgs/rollout_quad10d.png", args.pdf)
+    save(fig, args.results / "imgs/rollout_quad10d.png", args.pdf)
 
 
 if __name__ == "__main__":

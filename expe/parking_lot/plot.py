@@ -77,9 +77,10 @@ def main() -> None:
     args = parser_for(__doc__).parse_args()
     use_paper_style(font_size=15, axes_labelsize=20, legend_fontsize=20)
     scenario = SCENARIOS["parking-lot"](0)
-    plans = {variant: DrawnPlan.load(f"data/unicycle_of_perception_{name}.npz")
+    data = args.results / "data"
+    plans = {variant: DrawnPlan.load(data / f"unicycle_of_perception_{name}.npz")
              for variant, name in (("ours", "0"), ("CE", "CE_0"), ("nonrobust", "nonrobust_0"))}
-    rollouts = {"ours": DrawnRollouts.load("data/rollout_0.npz"), "nonrobust": DrawnRollouts.load("data/rollout_nonrobust_0.npz")}
+    rollouts = {"ours": DrawnRollouts.load(data / "rollout_0.npz"), "nonrobust": DrawnRollouts.load(data / "rollout_nonrobust_0.npz")}
 
     fig = plt.figure(figsize=(34, 10), constrained_layout=True)
     grid = fig.add_gridspec(4, 4, width_ratios=(1.2, 1, 1, 1))
@@ -87,7 +88,7 @@ def main() -> None:
     ax_states = [fig.add_subplot(grid[i // 2, 2 + i % 2]) for i in range(4)]
     ax_tubes = [fig.add_subplot(grid[2 + i // 2, 2 + i % 2]) for i in range(4)]
 
-    draw_on_image(ax_image, plt.imread("video_frames/frame_000.png"), plans["ours"], scenario.obstacles)
+    draw_on_image(ax_image, plt.imread(args.results / "video_frames/frame_000.png"), plans["ours"], scenario.obstacles)
     draw_plans(ax_map, scenario.model, scenario.obstacles, plans, rollouts)
     for state, (ax, ax_tube) in enumerate(zip(ax_states, ax_tubes, strict=True)):
         draw_state(ax, plans["ours"], state, rollouts["ours"].closed_loop, rollouts["ours"].open_loop)
@@ -102,7 +103,7 @@ def main() -> None:
     letter(ax_map, "b", 0.01, 0.08)
     letter(ax_states[1], "c", 0.9, 0.95)
     letter(ax_tubes[3], "d", 0.89, 0.3)
-    save(fig, "imgs/parking_lot_full.png", args.pdf, bbox_inches="tight")
+    save(fig, args.results / "imgs/parking_lot_full.png", args.pdf, bbox_inches="tight")
 
 
 if __name__ == "__main__":

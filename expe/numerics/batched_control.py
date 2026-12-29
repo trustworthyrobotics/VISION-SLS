@@ -1,6 +1,6 @@
 """How the time of the controller grows with the number of environments, in NumPy and in PyTorch on the CPU and the GPU.
 
-    python batched_control.py [quadrotor] [--batches 1 10 100 1000 10000 100000] [--output .]
+    python expe/numerics/batched_control.py [quadrotor] [--batches 1 10 100 1000 10000 100000] [--output .]
 
 Writes data/batched_control.csv and prints the time of one step, all environments together, averaged over the horizon: the
 later steps take more, as they remember more measurements. The measurements are drawn beforehand on the device of the

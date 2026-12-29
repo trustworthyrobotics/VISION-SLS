@@ -1,5 +1,5 @@
 """Train the network that estimates the F1/10 car's state from LiDAR scans, for the baseline robust-cbf, then compare its
-error with the margin of the controller: python train_lidar_state.py. Takes two minutes.
+error with the margin of the controller: python expe/f1tenth/train_lidar_state.py. Takes two minutes.
 
 It covers the first hallway. The LiDAR sees its end from 5 m only, so farther away the position along the hallway is a
 guess: it counts little in the training, and the controller only uses it to know when it arrives.

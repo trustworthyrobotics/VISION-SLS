@@ -1,5 +1,5 @@
 """Train the network that measures the F1/10 car's state from LiDAR scans, then compare its error with the noise bound of
-the plan: python train_lidar.py, see docs/reproduce.md. Takes a few minutes.
+the plan: python expe/f1tenth/train_lidar.py, see docs/reproduce.md. Takes a few minutes.
 
 After the training of the original code, on the same grid of states, in 20 epochs instead of 100. C is that of the planner's model, not learned again;
 each epoch draws new noise for the scans, where the original draws it 100 times beforehand.

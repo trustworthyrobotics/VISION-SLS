@@ -36,12 +36,13 @@ def figure(plan: DrawnPlan, rollouts: DrawnRollouts, states: Sequence[int], colu
 def main() -> None:
     args = parser_for(__doc__).parse_args()
     use_paper_style(axes_labelsize=20, legend_fontsize=15)
-    plan, rollouts = DrawnPlan.load("data/G1_robust.npz"), DrawnRollouts.load("data/G1_rollout.npz")
+    data = args.results / "data"
+    plan, rollouts = DrawnPlan.load(data / "G1_robust.npz"), DrawnRollouts.load(data / "G1_rollout.npz")
     fig = figure(plan, rollouts, SHOWN, columns=2, open_loop=True)
     letter(fig.axes[1], "b", 0.85, 0.97, size=33)
-    save(fig, "imgs/G1_rollout.png", args.pdf)
+    save(fig, args.results / "imgs/G1_rollout.png", args.pdf)
     for open_loop, name in ((False, "CL"), (True, "OL_CL")):
-        save(figure(plan, rollouts, range(len(STATES)), 5, open_loop), f"imgs/G1_rollout_all_{name}.png", args.pdf)
+        save(figure(plan, rollouts, range(len(STATES)), 5, open_loop), args.results / f"imgs/G1_rollout_all_{name}.png", args.pdf)
 
 
 if __name__ == "__main__":
